@@ -70,7 +70,7 @@ export const renderTweet = (t: Tweet, ctx: TweetCtx, opts: CardOptions = {}): HT
         h('a', { href: tweetHash(t.replyTo.id, ctx.account) }, t.replyTo.screenName ? `↩ @${t.replyTo.screenName} への返信` : '↩ 返信'))
     : null;
 
-  return h('article', { class: `tweet${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
+  return h('article', { class: `tweet${t.isRetweet ? ' tweet-rt' : ''}${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
     header,
     reply,
     t.text ? h('p', { class: 'tw-text' }, linkify(t.text, ctx.terms)) : null,

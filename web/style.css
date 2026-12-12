@@ -60,6 +60,8 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 .tw-stats { display: flex; gap: 20px; color: var(--muted); font-size: 13px; margin-top: 8px; }
 .badge { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--bg2); border: 1px solid var(--border); color: var(--muted); }
 .badge-deleted { color: var(--danger); border-color: var(--danger); }
+.tweet-rt { background: color-mix(in srgb, var(--s-retweet) 6%, var(--bg)); }
+.badge-rt { color: var(--s-retweet); border-color: var(--s-retweet); }
 .tweet-large { padding: 16px 12px; }
 .tweet-large .tw-text { font-size: 18px; line-height: 1.55; }
 .tweet-parent { background: var(--bg2); }
