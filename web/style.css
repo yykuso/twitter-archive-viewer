@@ -59,10 +59,18 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 .tw-text { margin: 4px 0 8px; white-space: pre-wrap; word-break: break-word; }
 .tw-stats { display: flex; gap: 20px; color: var(--muted); font-size: 13px; margin-top: 8px; }
 .badge { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--bg2); border: 1px solid var(--border); color: var(--muted); }
-.badge-deleted { color: var(--danger); border-color: var(--danger); }
-.tweet-rt { background: color-mix(in srgb, var(--s-retweet) 6%, var(--bg)); }
-.badge-rt { color: var(--s-retweet); border-color: var(--s-retweet); }
-.tweet-large { padding: 16px 12px; }
+.tw-rt-label { color: var(--s-retweet); font-weight: 700; }
+.tw-quote { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--s-retweet); border-radius: 10px; background: var(--bg); }
+.tw-quote .tw-text:last-child { margin-bottom: 0; }
+.tw-author { font-weight: 700; }
+.tw-author a { color: var(--fg); }
+.tweet-deleted { --gone: var(--danger); }
+.tweet-removed { --gone: var(--warn); }
+.tweet-deleted, .tweet-removed { box-shadow: inset 4px 0 0 var(--gone); padding-left: 16px; }
+.tw-gone { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 8px; padding: 5px 10px; border-radius: 8px; font-size: 13px; background: color-mix(in srgb, var(--gone) 12%, var(--bg)); }
+.tw-gone strong { color: color-mix(in srgb, var(--gone) 80%, var(--fg)); }
+
+.tweet-large { padding-block: 16px; }
 .tweet-large .tw-text { font-size: 18px; line-height: 1.55; }
 .tweet-parent { background: var(--bg2); }
 .tweet-reply { margin-left: 12px; border-left: 2px solid var(--border); }

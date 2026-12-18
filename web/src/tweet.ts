@@ -53,29 +53,55 @@ export const removedBadge = (removedAt: string | null | undefined): HTMLElement 
 
 export type CardOptions = { readonly large?: boolean; readonly role?: 'parent' | 'reply' | 'main' };
 
+/** "RT @user: 本文" を投稿者と本文に分ける。形式が違えば null */
+export const splitRetweet = (text: string): { readonly author: string; readonly body: string } | null => {
+  const m = /^RT @([A-Za-z0-9_]{1,15}):\s*([\s\S]*)$/.exec(text);
+  return m ? { author: m[1] ?? '', body: m[2] ?? '' } : null;
+};
+
+/** 削除・消失を示すカード上部の帯。両方あるときは日時が正確な「削除」だけを出す */
+const goneStrip = (t: Tweet): HTMLElement | null => {
+  if (t.deletedAt !== null) {
+    return h('div', { class: 'tw-gone' }, h('strong', null, '🗑 削除済み'), h('span', null, `${formatDateTime(t.deletedAt)} に削除`));
+  }
+  if (t.removedAt !== null) {
+    return h('div', { class: 'tw-gone', title: 'このアーカイブ以降で見つからなくなりました' },
+      h('strong', null, '消失'), h('span', null, `${formatDay(t.removedAt)} のアーカイブから見つからない`));
+  }
+  return null;
+};
+
+const stat = (icon: string, n: number, hideZero: boolean): HTMLElement | null =>
+  hideZero && n === 0 ? null : h('span', null, `${icon} ${formatCount(n)}`);
+
 export const renderTweet = (t: Tweet, ctx: TweetCtx, opts: CardOptions = {}): HTMLElement => {
-  const badges: Node[] = [];
-  if (t.isRetweet) badges.push(h('span', { class: 'badge badge-rt' }, '🔁 RT'));
-  if (t.deletedAt !== null) badges.push(h('span', { class: 'badge badge-deleted' }, '削除済み'));
-  const rb = removedBadge(t.removedAt);
-  if (rb) badges.push(rb);
+  const rt = t.isRetweet ? splitRetweet(t.text) : null;
+  const goneClass = t.deletedAt !== null ? ' tweet-deleted' : t.removedAt !== null ? ' tweet-removed' : '';
 
   const header = h('div', { class: 'tw-head' },
+    t.isRetweet ? h('span', { class: 'tw-rt-label' }, '🔁 リツイート') : null,
     h('a', { class: 'tw-date', href: tweetHash(t.id, ctx.account) }, h('time', { datetime: t.createdAt }, formatDateTime(t.createdAt))),
-    badges,
-    h('a', { class: 'tw-ext', href: originalUrl(ctx, t.id), target: '_blank', rel: 'noopener noreferrer', title: 'X で開く' }, 'X ↗'));
+    // 削除済みは X 側に残っていないのでリンクを出さない
+    t.deletedAt === null
+      ? h('a', { class: 'tw-ext', href: originalUrl(ctx, t.id), target: '_blank', rel: 'noopener noreferrer', title: 'X で開く' }, 'X ↗')
+      : null);
 
   const reply = t.replyTo
     ? h('div', { class: 'tw-reply' },
         h('a', { href: tweetHash(t.replyTo.id, ctx.account) }, t.replyTo.screenName ? `↩ @${t.replyTo.screenName} への返信` : '↩ 返信'))
     : null;
 
-  return h('article', { class: `tweet${t.isRetweet ? ' tweet-rt' : ''}${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
+  const text = rt ? rt.body : t.text;
+  const body = [
+    text ? h('p', { class: 'tw-text' }, linkify(text, ctx.terms)) : null,
+    renderMedia(t.media),
+  ];
+  const stats = [stat('♥', t.favoriteCount, t.isRetweet), stat('🔁', t.retweetCount, t.isRetweet)];
+
+  return h('article', { class: `tweet${goneClass}${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
+    goneStrip(t),
     header,
     reply,
-    t.text ? h('p', { class: 'tw-text' }, linkify(t.text, ctx.terms)) : null,
-    renderMedia(t.media),
-    h('div', { class: 'tw-stats' },
-      h('span', null, `♥ ${formatCount(t.favoriteCount)}`),
-      h('span', null, `🔁 ${formatCount(t.retweetCount)}`)));
+    rt ? h('div', { class: 'tw-quote' }, h('div', { class: 'tw-author' }, linkify(`@${rt.author}`, ctx.terms)), body) : body,
+    stats.some((s) => s !== null) ? h('div', { class: 'tw-stats' }, stats) : null);
 };
