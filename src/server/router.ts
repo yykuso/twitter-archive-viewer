@@ -18,9 +18,11 @@ export type Deps = {
 };
 
 const MEDIA_CACHE = 'public, max-age=31536000, immutable';
-// 更新後に古い JS/CSS が残らないよう毎回再検証する (未変更なら 304)
+// JS/CSS は URL に中身のハッシュが入る (scripts/copy-static.ts) ので、ずっとキャッシュしてよい
+const ASSETS_PREFIX = 'assets/';
+const ASSETS_CACHE = 'public, max-age=31536000, immutable';
+// index.html などは毎回再検証する (未変更なら 304)。これが新しい JS/CSS の URL を指す
 const STATIC_CACHE = 'no-cache';
-const INDEX_CACHE = 'no-cache';
 const ID_RE = /^[0-9A-Za-z_-]{1,64}$/;
 
 const decodePath = (raw: string): string => {
@@ -99,13 +101,14 @@ const serveStatic = async (deps: Deps, pathname: string, req: IncomingMessage, r
   if (candidate === null) return sendError(res, 400, 'invalid path');
   const found: Located | null = rel === '' ? null : await locateFile(deps.webRoot, candidate);
   if (found !== null) {
-    const isIndex = found.path.endsWith('/index.html');
-    return sendFile(req, res, found, isIndex ? INDEX_CACHE : STATIC_CACHE);
+    return sendFile(req, res, found, rel.startsWith(ASSETS_PREFIX) ? ASSETS_CACHE : STATIC_CACHE);
   }
+  // 前のビルドの JS/CSS に index.html を返さない
+  if (rel.startsWith(ASSETS_PREFIX)) return sendError(res, 404, 'asset not found');
   // SPA フォールバック
   const index = await locateFile(deps.webRoot, join(deps.webRoot, 'index.html'));
   if (index === null) return sendError(res, 404, 'ui not built (index.html missing)');
-  sendFile(req, res, index, INDEX_CACHE);
+  sendFile(req, res, index, STATIC_CACHE);
 };
 
 const route = async (deps: Deps, req: IncomingMessage, res: ServerResponse): Promise<void> => {
