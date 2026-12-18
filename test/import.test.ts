@@ -20,9 +20,9 @@ const initial = (...ids: string[]) => ({ edit_info: { initial: { editTweetIds: i
 const edit = (...ids: string[]) => ({ edit_info: { edit: { initialTweetId: ids[0], editControlInitial: { editTweetIds: ids } } } });
 
 const index = buildMediaIndex([], []);
-const merge = (db: DatabaseSync, g: number, tweets: RawTweet[], community: RawTweet[] = []): void => {
+const merge = (db: DatabaseSync, g: number, tweets: RawTweet[], community: RawTweet[] = [], notes: ReadonlyMap<string, string> = new Map()): void => {
   mergeImport(db, {
-    data: { tweets: transformAllTweets(tweets, [], community, index, new Map()), likes: [], dmConversations: [], dmMessages: [], meta: { account_id: '1' } },
+    data: { tweets: transformAllTweets(tweets, [], community, index, notes), likes: [], dmConversations: [], dmMessages: [], meta: { account_id: '1' } },
     generatedAt: g, fileName: `${g}.zip`, fileSize: 1, startedAt: g, now: g,
   });
 };
@@ -83,6 +83,15 @@ test('長文は全文に差し替え、メンションと引用 URL を残す。
   ], tweets, decodeHtmlEntities);
   assert.deepEqual([...r.texts], [['1', '@foo A > B の話 https://e.com/ 途中から先の全文 https://x.com/me/status/7']]);
   assert.equal(r.unmatched, 1);
+});
+
+test('全文の無いアーカイブを取り込んでも、別のアーカイブで得た長文の全文を保つ (順不同)', () => {
+  for (const order of [[1, 2], [2, 1]]) {
+    const db = openDb(':memory:');
+    for (const g of order) merge(db, g, [raw('10', '冒頭…')], [], g === 1 ? new Map([['10', '冒頭から続く全文']]) : new Map());
+    assert.equal(queriesOf(db).tweetDetail('10')?.tweet.text, '冒頭から続く全文');
+    assert.deepEqual(list(db, 'q=続く全文'), ['10']);
+  }
 });
 
 test('列が足りない既存 DB を開くと、データを保ったまま列が追加される', () => {

@@ -21,6 +21,8 @@ export type TweetRow = {
   /** 編集された場合の初版の ID (全版で共通)。編集されていなければ null */
   readonly editGroup: string | null;
   readonly communityId: string | null;
+  /** このアーカイブに全文があった長文ツイートのみ。text にも同じ値が入る */
+  readonly noteText: string | null;
 };
 
 export type MediaRow = {
@@ -173,6 +175,7 @@ export const transformTweet = (raw: RawTweet, mediaDir: string, index: MediaInde
       deletedAt: raw.deletedAt === null ? null : parseTwitterDate(raw.deletedAt, ctx),
       editGroup: raw.editIds.length > 1 ? (raw.editIds[0] ?? null) : null,
       communityId: raw.communityId,
+      noteText: noteText ?? null,
     },
     media: resolveTweetMedia(raw.id, raw.media, mediaDir, index),
   };

@@ -24,8 +24,9 @@ CREATE TABLE IF NOT EXISTS tweets (
   first_seen_at  INTEGER NOT NULL, -- このデータを含んでいた最古のアーカイブ生成日時
   last_seen_at   INTEGER NOT NULL, -- このデータを含んでいた最新のアーカイブ生成日時
   data_from      INTEGER NOT NULL, -- 内容列の値を取ったアーカイブの生成日時 (新しいものだけで上書き)
-  -- 以下 3 列は後から追加 (既存 DB には open.ts の addMissingColumns が足す)
+  -- 以下 4 列は後から追加 (既存 DB には open.ts の addMissingColumns が足す)
   edit_group     TEXT,                       -- 編集されたツイートの初版の ID (全版で共通)
+  note_text      TEXT,                       -- 長文ツイートの全文。新しいアーカイブには入っていないことがあるので残しておく
   community_id   TEXT,                       -- コミュニティへの投稿のみ値あり
   is_superseded  INTEGER NOT NULL DEFAULT 0  -- 編集前の版 (一覧・検索・集計から除く)。取り込みごとに再計算
 );

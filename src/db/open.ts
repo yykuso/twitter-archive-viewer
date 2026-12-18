@@ -9,6 +9,7 @@ export type OpenOptions = { readonly readOnly?: boolean };
 /** 後から追加した tweets の列 (schema.sql と揃える) */
 const ADDED_TWEET_COLUMNS = [
   ['edit_group', 'TEXT'],
+  ['note_text', 'TEXT'],
   ['community_id', 'TEXT'],
   ['is_superseded', 'INTEGER NOT NULL DEFAULT 0'],
 ] as const;

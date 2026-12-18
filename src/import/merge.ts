@@ -169,6 +169,26 @@ const dmMessageSpec: TableSpec<DmMessageRow> = {
   valuesOf: (r) => [r.conversationId, r.senderId, r.createdAt, r.text, JSON.stringify(r.media), JSON.stringify(r.reactions)],
 };
 
+// ---- 長文ツイートの全文 ------------------------------------------------------
+
+/** 全文の無いアーカイブの行は、以前に得た全文を本文に使う (途切れた本文で上書きしない) */
+const withStoredNotes = (db: DatabaseSync, tweets: readonly TweetWithMedia[]): readonly TweetWithMedia[] => {
+  const stored = new Map(
+    db.prepare('SELECT id, note_text FROM tweets WHERE note_text IS NOT NULL').all().map((r) => [r['id'], r['note_text']] as const),
+  );
+  if (stored.size === 0) return tweets;
+  return tweets.map((t) => {
+    const text = t.tweet.noteText === null ? stored.get(t.tweet.id) : undefined;
+    return typeof text === 'string' ? { ...t, tweet: { ...t.tweet, text } } : t;
+  });
+};
+
+/** 得られた全文を保存する。古いアーカイブを後から取り込んだ場合も本文を全文にする (本文は ID ごとに不変) */
+const storeNotes = (db: DatabaseSync, tweets: readonly TweetWithMedia[]): void => {
+  const update = db.prepare('UPDATE tweets SET note_text = ?, text = ? WHERE id = ?');
+  for (const { tweet: t } of tweets) if (t.noteText !== null) update.run(t.noteText, t.noteText, t.id);
+};
+
 // ---- 編集履歴 ----------------------------------------------------------------
 
 /**
@@ -243,7 +263,8 @@ export const mergeImport = (db: DatabaseSync, input: MergeInput): MergeResult =>
     const previousMax = scalar(db, 'SELECT MAX(generated_at) FROM imports');
     const maxGenerated = Math.max(previousMax ?? g, g);
 
-    const tweets = mergeTable(db, tweetSpec(db), input.data.tweets, g);
+    const tweets = mergeTable(db, tweetSpec(db), withStoredNotes(db, input.data.tweets), g);
+    storeNotes(db, input.data.tweets);
     markSuperseded(db);
     const likes = mergeTable(db, likeSpec, input.data.likes, g);
     const dmMessages = mergeTable(db, dmMessageSpec, input.data.dmMessages, g);
