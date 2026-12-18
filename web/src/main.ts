@@ -65,7 +65,7 @@ const start = async (): Promise<void> => {
   /** 現在の対象アカウント (URL の account、無ければ localStorage、無ければ undefined = サーバー既定) */
   let account: string | undefined;
   let loaded = false;
-  let username: string | null = null;
+  let profile: Omit<Scope, 'account'> = { username: null, displayName: null };
   let currentId: string | null = null;
   let empty = false;
   let mounted: Mounted | null = null;
@@ -73,7 +73,7 @@ const start = async (): Promise<void> => {
   let notice: string | null = null;
   let seq = 0;
 
-  const scope = (): Scope => ({ account, username });
+  const scope = (): Scope => ({ account, ...profile });
 
   const dropParked = (): void => {
     parked?.view.destroy();
@@ -125,7 +125,10 @@ const start = async (): Promise<void> => {
         history.replaceState(null, '', withAccountParam(location.hash, account));
       }
       setDisplayTimeZone(meta.timezone);
-      username = meta.account?.username ?? null;
+      profile = {
+        username: meta.account?.username ?? null,
+        displayName: meta.account?.displayName || null,
+      };
       currentId = meta.account?.id ?? null;
       empty = meta.account === null;
       const name = titleOf(meta);

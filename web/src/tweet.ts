@@ -1,5 +1,5 @@
 import type { Media, Tweet } from '../../src/shared/types.ts';
-import { h, linkify } from './dom.ts';
+import { h, linkify, sv } from './dom.ts';
 import { formatCount, formatDateTime, formatDay } from './format.ts';
 import { openLightbox } from './lightbox.ts';
 import { tweetHash } from './route.ts';
@@ -59,49 +59,92 @@ export const splitRetweet = (text: string): { readonly author: string; readonly 
   return m ? { author: m[1] ?? '', body: m[2] ?? '' } : null;
 };
 
-/** 削除・消失を示すカード上部の帯。両方あるときは日時が正確な「削除」だけを出す */
-const goneStrip = (t: Tweet): HTMLElement | null => {
-  if (t.deletedAt !== null) {
-    return h('div', { class: 'tw-gone' }, h('strong', null, '🗑 削除済み'), h('span', null, `${formatDateTime(t.deletedAt)} に削除`));
-  }
+const ICONS = {
+  heart: 'M12 20.5S3.5 15.4 3.5 9.2A4.7 4.7 0 0 1 12 6.4a4.7 4.7 0 0 1 8.5 2.8C20.5 15.4 12 20.5 12 20.5Z',
+  retweet: 'M17 2.5l3.5 3.5L17 9.5M3.5 11V9a3 3 0 0 1 3-3h14M7 21.5L3.5 18L7 14.5M20.5 13v2a3 3 0 0 1-3 3h-14',
+  trash: 'M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 13.5h10l1-13.5M10 10.5v6M14 10.5v6',
+  missing: 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17M6 6l12 12',
+} as const;
+
+const icon = (name: keyof typeof ICONS): SVGElement =>
+  sv('svg', { class: 'ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS[name] }));
+
+/** 名前の上に出す小さな 1 行 (「〇〇さんがリツイート」と同じ見た目) */
+const contextLine = (kind: 'rt' | 'deleted' | 'removed', name: keyof typeof ICONS, title: string | null, ...children: (Node | string)[]): HTMLElement =>
+  h('div', { class: `tw-ctx tw-ctx-${kind}`, title }, icon(name), h('span', null, children));
+
+/** 削除・消失の表示。両方あるときは日時が正確な「削除」だけを出す */
+const goneLine = (t: Tweet): HTMLElement | null => {
+  if (t.deletedAt !== null) return contextLine('deleted', 'trash', null, `削除済み · ${formatDateTime(t.deletedAt)}`);
   if (t.removedAt !== null) {
-    return h('div', { class: 'tw-gone', title: 'このアーカイブ以降で見つからなくなりました' },
-      h('strong', null, '消失'), h('span', null, `${formatDay(t.removedAt)} のアーカイブから見つからない`));
+    return contextLine('removed', 'missing', `${formatDay(t.removedAt)} のアーカイブ以降で見つからなくなりました`, `消失 · ${formatDay(t.removedAt)} のアーカイブから`);
   }
   return null;
 };
 
-const stat = (icon: string, n: number, hideZero: boolean): HTMLElement | null =>
-  hideZero && n === 0 ? null : h('span', null, `${icon} ${formatCount(n)}`);
+type Author = { readonly name: string; readonly handle: string | null; readonly href: string | null };
+
+const me = (ctx: TweetCtx): Author => ({
+  name: ctx.displayName ?? (ctx.username ? `@${ctx.username}` : '自分'),
+  handle: ctx.displayName !== null ? ctx.username : null,
+  href: null,
+});
+
+/** RT 元の投稿者。アーカイブには ID しか入っていない (自分自身の RT なら自分の情報を使う) */
+const authorOf = (handle: string, ctx: TweetCtx): Author =>
+  handle.toLowerCase() === ctx.username?.toLowerCase()
+    ? me(ctx)
+    : { name: `@${handle}`, handle: null, href: `https://x.com/${handle}` };
+
+const dateLink = (t: Tweet, ctx: TweetCtx): HTMLElement =>
+  h('a', { class: 'tw-date', href: tweetHash(t.id, ctx.account) }, h('time', { datetime: t.createdAt }, formatDateTime(t.createdAt)));
+
+const byline = (a: Author, date: HTMLElement | null): HTMLElement =>
+  h('div', { class: 'tw-byline' },
+    a.href ? h('a', { class: 'tw-name', href: a.href, target: '_blank', rel: 'noopener noreferrer' }, a.name) : h('span', { class: 'tw-name' }, a.name),
+    a.handle ? h('span', { class: 'tw-handle' }, `@${a.handle}`) : null,
+    date ? h('span', { class: 'tw-when' }, a.handle ? '· ' : null, date) : null);
+
+/** 引用元を中身で表示するとき、本文からその URL を取り除く */
+export const stripStatusUrl = (text: string, id: string): string =>
+  text.replace(new RegExp(`\\s*https?://(?:www\\.|mobile\\.)?(?:twitter|x)\\.com/(?:i/web|[A-Za-z0-9_]+)/status(?:es)?/${id}(?!\\d)(?:[/?#][\\x21-\\x7e]*)?`, 'g'), '').trim();
+
+/** 引用元 (アーカイブ内にある自分のツイート) */
+const renderQuoted = (q: Tweet, ctx: TweetCtx): HTMLElement =>
+  h('div', { class: 'tw-quoted' },
+    goneLine(q),
+    h('div', { class: 'tw-head' }, byline(me(ctx), dateLink(q, ctx))),
+    q.text ? h('p', { class: 'tw-text' }, linkify(q.text, ctx.terms)) : null,
+    renderMedia(q.media));
+
+const stat = (name: 'heart' | 'retweet', label: string, n: number): HTMLElement =>
+  h('span', { class: 'tw-stat', title: label, 'aria-label': `${label} ${formatCount(n)}` }, icon(name), n > 0 ? formatCount(n) : null);
 
 export const renderTweet = (t: Tweet, ctx: TweetCtx, opts: CardOptions = {}): HTMLElement => {
   const rt = t.isRetweet ? splitRetweet(t.text) : null;
-  const goneClass = t.deletedAt !== null ? ' tweet-deleted' : t.removedAt !== null ? ' tweet-removed' : '';
+  const author = rt ? authorOf(rt.author, ctx) : me(ctx);
+  const fullText = rt ? rt.body : t.text;
+  const text = t.quoted ? stripStatusUrl(fullText, t.quoted.id) : fullText;
 
-  const header = h('div', { class: 'tw-head' },
-    t.isRetweet ? h('span', { class: 'tw-rt-label' }, '🔁 リツイート') : null,
-    h('a', { class: 'tw-date', href: tweetHash(t.id, ctx.account) }, h('time', { datetime: t.createdAt }, formatDateTime(t.createdAt))),
-    // 削除済みは X 側に残っていないのでリンクを出さない
-    t.deletedAt === null
-      ? h('a', { class: 'tw-ext', href: originalUrl(ctx, t.id), target: '_blank', rel: 'noopener noreferrer', title: 'X で開く' }, 'X ↗')
-      : null);
-
-  const reply = t.replyTo
-    ? h('div', { class: 'tw-reply' },
-        h('a', { href: tweetHash(t.replyTo.id, ctx.account) }, t.replyTo.screenName ? `↩ @${t.replyTo.screenName} への返信` : '↩ 返信'))
-    : null;
-
-  const text = rt ? rt.body : t.text;
-  const body = [
-    text ? h('p', { class: 'tw-text' }, linkify(text, ctx.terms)) : null,
-    renderMedia(t.media),
-  ];
-  const stats = [stat('♥', t.favoriteCount, t.isRetweet), stat('🔁', t.retweetCount, t.isRetweet)];
-
-  return h('article', { class: `tweet${goneClass}${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
-    goneStrip(t),
-    header,
-    reply,
-    rt ? h('div', { class: 'tw-quote' }, h('div', { class: 'tw-author' }, linkify(`@${rt.author}`, ctx.terms)), body) : body,
-    stats.some((s) => s !== null) ? h('div', { class: 'tw-stats' }, stats) : null);
+  return h('article', { class: `tweet${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
+    goneLine(t),
+    // アーカイブの日時は RT した日時なので、元ツイートの日時に見えないようこの行に出す
+    t.isRetweet ? contextLine('rt', 'retweet', null, `${me(ctx).name}さんがリツイート · `, dateLink(t, ctx)) : null,
+    h('div', { class: 'tw-main' },
+      h('div', { class: 'tw-head' },
+        byline(author, t.isRetweet ? null : dateLink(t, ctx)),
+        // 削除済みは X 側に残っていないのでリンクを出さない
+        t.deletedAt === null
+          ? h('a', { class: 'tw-ext', href: originalUrl(ctx, t.id), target: '_blank', rel: 'noopener noreferrer', title: 'X で開く' }, 'X ↗')
+          : null),
+      t.replyTo
+        ? h('div', { class: 'tw-reply' }, h('a', { href: tweetHash(t.replyTo.id, ctx.account) }, t.replyTo.screenName ? `返信先: @${t.replyTo.screenName}さん` : '返信元のツイート'))
+        : null,
+      text ? h('p', { class: 'tw-text' }, linkify(text, ctx.terms)) : null,
+      renderMedia(t.media),
+      t.quoted ? renderQuoted(t.quoted, ctx) : null,
+      // RT の件数はアーカイブに正しく入らないので、値があるときだけ出す
+      t.isRetweet && t.favoriteCount === 0 && t.retweetCount === 0
+        ? null
+        : h('div', { class: 'tw-stats' }, stat('retweet', 'リツイート', t.retweetCount), stat('heart', 'いいね', t.favoriteCount))));
 };

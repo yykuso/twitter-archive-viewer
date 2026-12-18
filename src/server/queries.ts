@@ -79,7 +79,13 @@ export const toMedia = (r: Row, accountId: string): Media => {
   };
 };
 
-export const toTweet = (r: Row, media: readonly Media[]): Tweet => {
+const STATUS_URL_RE = /https?:\/\/(?:www\.|mobile\.)?(?:twitter|x)\.com\/(?:i\/web|[A-Za-z0-9_]+)\/status(?:es)?\/(\d{1,25})/g;
+
+/** 本文中のツイート URL が指す ID (後ろにあるものから順。引用 URL は末尾に付くため) */
+export const statusIdsIn = (text: string): string[] =>
+  [...text.matchAll(STATUS_URL_RE)].map((m) => m[1] ?? '').reverse();
+
+export const toTweet = (r: Row, media: readonly Media[], quoted: Tweet | null = null): Tweet => {
   const replyId = strOrNull(r, 'in_reply_to_status_id');
   return {
     id: str(r, 'id'),
@@ -94,6 +100,7 @@ export const toTweet = (r: Row, media: readonly Media[]): Tweet => {
     deletedAt: toIsoOrNull(numOrNull(r, 'deleted_at')),
     removedAt: toIsoOrNull(numOrNull(r, 'removed_at')),
     media,
+    quoted,
   };
 };
 
@@ -366,8 +373,19 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
   };
 
   const hydrate = (rows: readonly Row[]): Tweet[] => {
-    const media = loadMedia(rows.map((r) => str(r, 'id')));
-    return rows.map((r) => toTweet(r, media.get(str(r, 'id')) ?? []));
+    const quotedIds = [...new Set(rows.flatMap((r) => statusIdsIn(str(r, 'text'))))];
+    const quotedRows =
+      quotedIds.length === 0
+        ? []
+        : all({ sql: `SELECT ${TWEET_COLS} FROM tweets t WHERE t.id IN (${quotedIds.map(() => '?').join(',')})`, params: quotedIds });
+    const media = loadMedia([...new Set([...rows, ...quotedRows].map((r) => str(r, 'id')))]);
+    const mediaOf = (r: Row): readonly Media[] => media.get(str(r, 'id')) ?? [];
+    const quotedById = new Map(quotedRows.map((r) => [str(r, 'id'), toTweet(r, mediaOf(r))]));
+    return rows.map((r) => {
+      const id = str(r, 'id');
+      const quotedId = statusIdsIn(str(r, 'text')).find((q) => q !== id && quotedById.has(q));
+      return toTweet(r, mediaOf(r), quotedId === undefined ? null : (quotedById.get(quotedId) ?? null));
+    });
   };
 
   const metaMap = (): Map<string, string> =>
@@ -455,14 +473,9 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
         sql: `SELECT ${TWEET_COLS} FROM tweets t WHERE t.in_reply_to_status_id = ? ORDER BY t.created_at ASC, t.id ASC LIMIT 500`,
         params: [id],
       });
-      const rows = [row, ...(parentRow === undefined ? [] : [parentRow]), ...replyRows];
-      const media = loadMedia(rows.map((r) => str(r, 'id')));
-      const build = (r: Row): Tweet => toTweet(r, media.get(str(r, 'id')) ?? []);
-      return {
-        tweet: build(row),
-        parent: parentRow === undefined ? null : build(parentRow),
-        replies: replyRows.map(build),
-      };
+      const [tweet, ...replies] = hydrate([row, ...replyRows]);
+      if (tweet === undefined) throw new Error(`tweet ${id}: hydrate returned no rows`);
+      return { tweet, parent: parentRow === undefined ? null : (hydrate([parentRow])[0] ?? null), replies };
     },
 
     /** 設定タイムゾーンでの月別件数。月の境界 (UTC ms) を求め、インデックス上の範囲 COUNT で数える (DST 対応) */

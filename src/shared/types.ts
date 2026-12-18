@@ -30,6 +30,8 @@ export type Tweet = {
   /** ISO 8601。最新のアーカイブで見つからなくなった場合、消えていたアーカイブの生成日時 */
   readonly removedAt: string | null;
   readonly media: readonly Media[];
+  /** 本文の URL が指す、同じアーカイブ内のツイート (引用元)。1 段だけ展開し、引用元自身の quoted は常に null */
+  readonly quoted: Tweet | null;
 };
 
 export type Page<T> = {

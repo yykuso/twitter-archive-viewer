@@ -1,7 +1,11 @@
 // 最後に選んだアカウントの保存 (localStorage)。ストレージが使えない環境でも動くよう、失敗は警告して続行する。
 
-/** ビューが属するアカウント。account は URL に載せる id (既定アカウントなら undefined)、username は現在のアカウント名 (不明なら null) */
-export type Scope = { readonly account: string | undefined; readonly username: string | null };
+/** ビューが属するアカウント。account は URL に載せる id (既定アカウントなら undefined)、username・displayName は現在のアカウントのもの (不明なら null) */
+export type Scope = {
+  readonly account: string | undefined;
+  readonly username: string | null;
+  readonly displayName: string | null;
+};
 
 const KEY = 'twitter-archive-viewer.account';
 
