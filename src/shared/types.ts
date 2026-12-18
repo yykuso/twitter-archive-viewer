@@ -29,6 +29,12 @@ export type Tweet = {
   readonly deletedAt: string | null;
   /** ISO 8601。最新のアーカイブで見つからなくなった場合、消えていたアーカイブの生成日時 */
   readonly removedAt: string | null;
+  /** 編集されたツイートか */
+  readonly edited: boolean;
+  /** 編集前の版か (一覧・検索・集計には出ない) */
+  readonly superseded: boolean;
+  /** コミュニティへの投稿ならその ID */
+  readonly communityId: string | null;
   readonly media: readonly Media[];
   /** 本文の URL が指す、同じアーカイブ内のツイート (引用元)。1 段だけ展開し、引用元自身の quoted は常に null */
   readonly quoted: Tweet | null;
@@ -65,10 +71,12 @@ export type RemovedFilter = 'include' | 'exclude' | 'only';
 /** GET /api/tweets/:id */
 export type TweetDetail = {
   readonly tweet: Tweet;
-  /** リプライ先がアーカイブ内にあれば */
+  /** リプライ先がアーカイブ内にあれば (編集されていれば最新版) */
   readonly parent: Tweet | null;
   /** このツイートへの自分のリプライ */
   readonly replies: readonly Tweet[];
+  /** 編集履歴: tweet 以外の版 (新しい順)。編集されていなければ空 */
+  readonly otherVersions: readonly Tweet[];
 };
 
 /** GET /api/calendar : 月ごとの件数 (Meta.timezone 基準) */

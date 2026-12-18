@@ -18,6 +18,9 @@ export type TweetRow = {
   readonly favoriteCount: number;
   readonly retweetCount: number;
   readonly deletedAt: number | null;
+  /** 編集された場合の初版の ID (全版で共通)。編集されていなければ null */
+  readonly editGroup: string | null;
+  readonly communityId: string | null;
 };
 
 export type MediaRow = {
@@ -146,7 +149,8 @@ const resolveTweetMedia = (tweetId: string, media: readonly RawMedia[], dir: str
   });
 };
 
-export const transformTweet = (raw: RawTweet, mediaDir: string, index: MediaIndex): TweetWithMedia => {
+/** noteText: 長文ツイートの全文 (デコード・URL 展開済み)。無ければ full_text を使う */
+export const transformTweet = (raw: RawTweet, mediaDir: string, index: MediaIndex, noteText?: string): TweetWithMedia => {
   const ctx = `ツイート ${raw.id}`;
   const withoutMedia = removeUrls(
     expandUrls(raw.fullText, raw.urls),
@@ -156,36 +160,44 @@ export const transformTweet = (raw: RawTweet, mediaDir: string, index: MediaInde
     tweet: {
       id: raw.id,
       createdAt: parseTwitterDate(raw.createdAt, ctx),
-      text: decodeHtmlEntities(withoutMedia).trim(),
+      text: noteText ?? decodeHtmlEntities(withoutMedia).trim(),
       lang: raw.lang,
       source: raw.source === null ? null : stripTags(raw.source),
       inReplyToStatusId: raw.inReplyToStatusId,
       inReplyToScreenName: raw.inReplyToScreenName,
       isRetweet: raw.fullText.startsWith('RT @'),
-      isReply: raw.inReplyToStatusId !== null,
+      isReply: raw.inReplyToStatusId !== null || raw.inReplyToUserId !== null,
       hasMedia: raw.media.length > 0,
       favoriteCount: raw.favoriteCount,
       retweetCount: raw.retweetCount,
       deletedAt: raw.deletedAt === null ? null : parseTwitterDate(raw.deletedAt, ctx),
+      editGroup: raw.editIds.length > 1 ? (raw.editIds[0] ?? null) : null,
+      communityId: raw.communityId,
     },
     media: resolveTweetMedia(raw.id, raw.media, mediaDir, index),
   };
 };
 
-/** tweets と deleted-tweets を統合。同一 ID は先勝ち (tweets.js が優先)。ID 重複は除去 */
+/** tweets・deleted-tweets・community-tweet を統合。同一 ID は先勝ち (tweets.js が優先)。ID 重複は除去 */
 export const transformAllTweets = (
   tweets: readonly RawTweet[],
   deleted: readonly RawTweet[],
+  community: readonly RawTweet[],
   index: MediaIndex,
+  noteTexts: ReadonlyMap<string, string>,
 ): readonly TweetWithMedia[] => {
   const seen = new Set<string>();
   const pick = (raws: readonly RawTweet[], dir: string): TweetWithMedia[] =>
     raws.flatMap((raw) => {
       if (seen.has(raw.id)) return [];
       seen.add(raw.id);
-      return [transformTweet(raw, dir, index)];
+      return [transformTweet(raw, dir, index, noteTexts.get(raw.id))];
     });
-  return [...pick(tweets, 'data/tweets_media'), ...pick(deleted, 'data/deleted_tweets_media')];
+  return [
+    ...pick(tweets, 'data/tweets_media'),
+    ...pick(deleted, 'data/deleted_tweets_media'),
+    ...pick(community, 'data/community_tweet_media'),
+  ];
 };
 
 // ---- いいね ----------------------------------------------------------------

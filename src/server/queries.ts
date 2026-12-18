@@ -99,6 +99,9 @@ export const toTweet = (r: Row, media: readonly Media[], quoted: Tweet | null = 
     retweetCount: num(r, 'retweet_count'),
     deletedAt: toIsoOrNull(numOrNull(r, 'deleted_at')),
     removedAt: toIsoOrNull(numOrNull(r, 'removed_at')),
+    edited: strOrNull(r, 'edit_group') !== null,
+    superseded: num(r, 'is_superseded') !== 0,
+    communityId: strOrNull(r, 'community_id'),
     media,
     quoted,
   };
@@ -183,7 +186,7 @@ const removedAtExpr = (alias: string): string =>
 
 const TWEET_COLS =
   't.id, t.created_at, t.text, t.lang, t.source, t.in_reply_to_status_id, t.in_reply_to_screen_name, ' +
-  't.is_retweet, t.favorite_count, t.retweet_count, t.deleted_at, ' +
+  't.is_retweet, t.favorite_count, t.retweet_count, t.deleted_at, t.edit_group, t.is_superseded, t.community_id, ' +
   removedAtExpr('t');
 
 const typeCondition = (type: TweetFilter['type']): string | null => {
@@ -212,7 +215,7 @@ const removedCondition = (removed: TweetFilter['removed']): string | null => {
 };
 
 export const buildTweetQuery = (f: TweetFilter, maxGenerated: number | null): BuiltQuery => {
-  const conds: string[] = [];
+  const conds: string[] = ['t.is_superseded = 0'];
   const params: SQLInputValue[] = [];
 
   const ftsTerms = f.terms.filter(isFtsTerm);
@@ -248,7 +251,7 @@ export const buildTweetQuery = (f: TweetFilter, maxGenerated: number | null): Bu
     params.push(f.cursor.createdAt, f.cursor.createdAt, f.cursor.id);
   }
   const dir = f.order === 'desc' ? 'DESC' : 'ASC';
-  const where = conds.length > 0 ? ` WHERE ${conds.join(' AND ')}` : '';
+  const where = ` WHERE ${conds.join(' AND ')}`;
   const sql = `SELECT ${TWEET_COLS} FROM tweets t${join}${where} ORDER BY t.created_at ${dir}, t.id ${dir} LIMIT ?`;
   params.push(f.limit + 1);
   return { sql, params };
@@ -388,11 +391,21 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
     });
   };
 
+  /** その ID のツイート。編集されていれば最新版 */
+  const latestVersionRow = (id: string): Row | undefined =>
+    get(
+      `SELECT ${TWEET_COLS} FROM tweets t
+       WHERE t.id = ? OR t.edit_group = (SELECT edit_group FROM tweets WHERE id = ?)
+       ORDER BY t.is_superseded ASC LIMIT 1`,
+      id,
+      id,
+    );
+
   const metaMap = (): Map<string, string> =>
     new Map(all({ sql: 'SELECT key, value FROM meta', params: [] }).map((r) => [str(r, 'key'), str(r, 'value')]));
 
   const count = (table: 'tweets' | 'likes' | 'dm_conversations'): number => {
-    const r = get(`SELECT COUNT(*) AS n FROM ${table}`);
+    const r = get(`SELECT COUNT(*) AS n FROM ${table}${table === 'tweets' ? ' WHERE is_superseded = 0' : ''}`);
     return r === undefined ? 0 : num(r, 'n');
   };
 
@@ -467,15 +480,24 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
       const row = get(`SELECT ${TWEET_COLS} FROM tweets t WHERE t.id = ?`, id);
       if (row === undefined) return null;
       const parentId = strOrNull(row, 'in_reply_to_status_id');
-      const parentRow =
-        parentId === null ? undefined : get(`SELECT ${TWEET_COLS} FROM tweets t WHERE t.id = ?`, parentId);
+      const parentRow = parentId === null ? undefined : latestVersionRow(parentId);
+      const group = strOrNull(row, 'edit_group');
+      const otherRows =
+        group === null
+          ? []
+          : all({
+              sql: `SELECT ${TWEET_COLS} FROM tweets t WHERE t.edit_group = ? AND t.id <> ? ORDER BY CAST(t.id AS INTEGER) DESC`,
+              params: [group, id],
+            });
+      // 返信は編集のどの版に付いていても同じツイートへの返信として出す
+      const versionIds = [id, ...otherRows.map((r) => str(r, 'id'))];
       const replyRows = all({
-        sql: `SELECT ${TWEET_COLS} FROM tweets t WHERE t.in_reply_to_status_id = ? ORDER BY t.created_at ASC, t.id ASC LIMIT 500`,
-        params: [id],
+        sql: `SELECT ${TWEET_COLS} FROM tweets t WHERE t.in_reply_to_status_id IN (${versionIds.map(() => '?').join(',')}) AND t.is_superseded = 0 ORDER BY t.created_at ASC, t.id ASC LIMIT 500`,
+        params: versionIds,
       });
       const [tweet, ...replies] = hydrate([row, ...replyRows]);
       if (tweet === undefined) throw new Error(`tweet ${id}: hydrate returned no rows`);
-      return { tweet, parent: parentRow === undefined ? null : (hydrate([parentRow])[0] ?? null), replies };
+      return { tweet, parent: parentRow === undefined ? null : (hydrate([parentRow])[0] ?? null), replies, otherVersions: hydrate(otherRows) };
     },
 
     /** 設定タイムゾーンでの月別件数。月の境界 (UTC ms) を求め、インデックス上の範囲 COUNT で数える (DST 対応) */
@@ -493,7 +515,7 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
       };
       const result: MonthCount[] = [];
       for (let month = localMonth(first, timeZone); month <= lastMonth; month = nextMonth(month)) {
-        const r = get('SELECT COUNT(*) AS n FROM tweets WHERE created_at >= ? AND created_at < ?', boundary(month), boundary(nextMonth(month)));
+        const r = get('SELECT COUNT(*) AS n FROM tweets INDEXED BY tweets_stats2 WHERE created_at >= ? AND created_at < ? AND is_superseded = 0', boundary(month), boundary(nextMonth(month)));
         const n = r === undefined ? 0 : num(r, 'n');
         if (n > 0) result.push({ month, count: n });
       }
@@ -530,7 +552,7 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
       const { months, bounds } = first === null || last === null ? { months: [], bounds: [] } : monthBuckets(first, last, timeZone);
       function* rows(): Generator<StatRow> {
         for (const r of statRows(
-          'SELECT created_at, is_reply, is_retweet, has_media, deleted_at IS NOT NULL FROM tweets INDEXED BY tweets_stats ORDER BY created_at',
+          'SELECT created_at, is_reply, is_retweet, has_media, deleted_at IS NOT NULL FROM tweets INDEXED BY tweets_stats2 WHERE is_superseded = 0 ORDER BY created_at',
           [],
         )) {
           yield { createdAt: numAt(r, 0), isReply: numAt(r, 1) !== 0, isRetweet: numAt(r, 2) !== 0, hasMedia: numAt(r, 3) !== 0, deleted: numAt(r, 4) !== 0 };
@@ -540,7 +562,7 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
       const monthly: MonthlyStats[] = agg === null ? [] : agg.monthly;
       const t = agg?.totals ?? { tweets: 0, original: 0, replies: 0, retweets: 0, withMedia: 0, deleted: 0 };
       const maxG = maxGeneratedAt();
-      const removed = maxG === null ? undefined : get('SELECT COUNT(*) AS n FROM tweets WHERE last_seen_at < ?', maxG);
+      const removed = maxG === null ? undefined : get('SELECT COUNT(*) AS n FROM tweets WHERE last_seen_at < ? AND is_superseded = 0', maxG);
       const dmMessages = get('SELECT COUNT(*) AS n FROM dm_messages');
       const summary: StatsSummary = {
         totals: {
@@ -568,7 +590,7 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
       const to = bounds[bounds.length - 1] ?? 0;
       if (bounds.length < 2) throw new Error('stats: empty day buckets');
       function* times(): Generator<number> {
-        for (const r of statRows('SELECT created_at FROM tweets WHERE created_at >= ? AND created_at < ? ORDER BY created_at', [from, to])) {
+        for (const r of statRows('SELECT created_at FROM tweets INDEXED BY tweets_stats2 WHERE created_at >= ? AND created_at < ? AND is_superseded = 0 ORDER BY created_at', [from, to])) {
           yield numAt(r, 0);
         }
       }

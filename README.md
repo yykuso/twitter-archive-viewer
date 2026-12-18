@@ -16,6 +16,7 @@ Your archive (especially DMs) is sensitive. All data stays on your own host, and
 - Full-text search with highlighting
 - Filters: type (original / reply / retweet), media only, date range, month jump, sort order, removed tweets
 - Tweet detail with reply context, image lightbox, video playback (HTTP Range)
+- Edited tweets show only the latest version, with a clock icon linking to the edit history; long posts are shown in full; community posts are included
 - Likes, and DMs (1:1 and group)
 - Admin screen (`#/admin`): pick a ZIP placed in the archive folder, import it with progress display, view import history, reset the DB
 - Merge-style imports that keep history (see [Importing and updating archives](#importing-and-updating-archives))
@@ -127,6 +128,7 @@ npm install                      # dev dependencies only (typescript, @types/nod
 npm run build:web
 DB_DIR=./data/db MEDIA_ROOT=./data/media ARCHIVE_DIR=./data/archive npm start
 npm run typecheck
+npm test
 ```
 
 Layout:

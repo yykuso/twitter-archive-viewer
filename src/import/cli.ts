@@ -10,7 +10,8 @@ import { buildMergedDb } from './build.ts';
 import { MEDIA_DIRS, countMediaEntries, mediaPatterns } from './media.ts';
 import { countRows, setImportMediaFiles } from './merge.ts';
 import type { ImportData } from './merge.ts';
-import { loadDms, loadLikes, loadProfile, loadTweets, parseJsAssignment, parseManifest } from './parse.ts';
+import { loadDms, loadLikes, loadNotes, loadProfile, loadTweets, parseJsAssignment, parseManifest } from './parse.ts';
+import { matchNotes } from './notes.ts';
 import {
   buildMediaIndex,
   decodeHtmlEntities,
@@ -96,9 +97,11 @@ const main = async (): Promise<void> => {
   emit({ stage: 'reading', account: { id: accountId, username: manifest.userName } });
   const generatedAt = generationMs(manifest.generationDate);
   log(`アーカイブ生成日時: ${new Date(generatedAt).toISOString()}`);
-  const [rawTweets, rawDeleted, rawLikes, rawDms, rawGroupDms, profile] = await Promise.all([
+  const [rawTweets, rawDeleted, rawCommunity, rawNotes, rawLikes, rawDms, rawGroupDms, profile] = await Promise.all([
     loadTweets(zip, manifest.files('tweets')),
     loadTweets(zip, manifest.files('deletedTweets')),
+    loadTweets(zip, manifest.files('communityTweet')),
+    loadNotes(zip, manifest.files('noteTweet')),
     loadLikes(zip, manifest.files('like')),
     loadDms(zip, manifest.files('directMessages'), false),
     loadDms(zip, manifest.files('directMessagesGroup'), true),
@@ -106,7 +109,8 @@ const main = async (): Promise<void> => {
   ]);
   log(`読み込み完了 (${secs(t0)})`);
 
-  const tweets = transformAllTweets(rawTweets, rawDeleted, index);
+  const notes = matchNotes(rawNotes, [...rawTweets, ...rawDeleted, ...rawCommunity], decodeHtmlEntities);
+  const tweets = transformAllTweets(rawTweets, rawDeleted, rawCommunity, index, notes.texts);
   const likes = transformLikes(rawLikes);
   const dms = transformDms([...rawDms, ...rawGroupDms], index);
   const avatar = resolveAvatar(manifest.accountId, profile.avatarMediaUrl, index);
@@ -146,6 +150,8 @@ const main = async (): Promise<void> => {
 
   const mediaRows = tweets.flatMap((t) => t.media);
   log(`ツイートメディア: ${mediaRows.length} 件中 ${mediaRows.filter((m) => m.file !== null).length} 件のファイルを解決`);
+  log(`長文ツイート: ${notes.texts.size} 件を全文に差し替え${notes.unmatched > 0 ? ` / 対応するツイートを特定できず元のまま ${notes.unmatched} 件` : ''}`);
+  log(`編集されたツイートの版: ${tweets.filter((t) => t.tweet.editGroup !== null).length} 件 / コミュニティへの投稿: ${tweets.filter((t) => t.tweet.communityId !== null).length} 件`);
   log(`DM メディア: ${dms.messages.reduce((n, m) => n + m.media.length, 0)} 件解決`);
   log(`アバター: ${avatar ?? 'なし'}`);
   if (dms.emptyConversations > 0) log(`メッセージ 0 件のため除外した DM 会話: ${dms.emptyConversations}`);

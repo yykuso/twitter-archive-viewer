@@ -9,6 +9,7 @@
     "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
     "import": "node --disable-warning=ExperimentalWarning src/import/cli.ts",
     "build:web": "tsc -p web/tsconfig.json && node scripts/copy-static.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit"
   },
   "devDependencies": {

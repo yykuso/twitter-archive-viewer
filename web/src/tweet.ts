@@ -63,6 +63,8 @@ const ICONS = {
   heart: 'M12 20.5S3.5 15.4 3.5 9.2A4.7 4.7 0 0 1 12 6.4a4.7 4.7 0 0 1 8.5 2.8C20.5 15.4 12 20.5 12 20.5Z',
   retweet: 'M17 2.5l3.5 3.5L17 9.5M3.5 11V9a3 3 0 0 1 3-3h14M7 21.5L3.5 18L7 14.5M20.5 13v2a3 3 0 0 1-3 3h-14',
   trash: 'M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 13.5h10l1-13.5M10 10.5v6M14 10.5v6',
+  clock: 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17M12 7.5V12l3 2',
+  people: 'M9 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7M2.5 19.5c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5M16 5a3 3 0 0 1 0 6M18 14.3c2.2.7 3.5 2.4 3.5 5.2',
   missing: 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17M6 6l12 12',
 } as const;
 
@@ -70,7 +72,7 @@ const icon = (name: keyof typeof ICONS): SVGElement =>
   sv('svg', { class: 'ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS[name] }));
 
 /** 名前の上に出す小さな 1 行 (「〇〇さんがリツイート」と同じ見た目) */
-const contextLine = (kind: 'rt' | 'deleted' | 'removed', name: keyof typeof ICONS, title: string | null, ...children: (Node | string)[]): HTMLElement =>
+const contextLine = (kind: 'rt' | 'deleted' | 'removed' | 'community' | 'old', name: keyof typeof ICONS, title: string | null, ...children: (Node | string)[]): HTMLElement =>
   h('div', { class: `tw-ctx tw-ctx-${kind}`, title }, icon(name), h('span', null, children));
 
 /** 削除・消失の表示。両方あるときは日時が正確な「削除」だけを出す */
@@ -96,8 +98,13 @@ const authorOf = (handle: string, ctx: TweetCtx): Author =>
     ? me(ctx)
     : { name: `@${handle}`, handle: null, href: `https://x.com/${handle}` };
 
-const dateLink = (t: Tweet, ctx: TweetCtx): HTMLElement =>
-  h('a', { class: 'tw-date', href: tweetHash(t.id, ctx.account) }, h('time', { datetime: t.createdAt }, formatDateTime(t.createdAt)));
+/** 日時 (詳細へのリンク)。編集されたツイートには、編集履歴のある詳細画面へ飛ぶ時計マークを添える */
+const dateLink = (t: Tweet, ctx: TweetCtx): HTMLElement => {
+  const href = tweetHash(t.id, ctx.account);
+  return h('span', { class: 'tw-dates' },
+    h('a', { class: 'tw-date', href }, h('time', { datetime: t.createdAt }, formatDateTime(t.createdAt))),
+    t.edited ? h('a', { class: 'tw-edited', href, title: '編集済み (編集履歴を見る)', 'aria-label': '編集済み (編集履歴を見る)' }, icon('clock')) : null);
+};
 
 const byline = (a: Author, date: HTMLElement | null): HTMLElement =>
   h('div', { class: 'tw-byline' },
@@ -128,6 +135,8 @@ export const renderTweet = (t: Tweet, ctx: TweetCtx, opts: CardOptions = {}): HT
 
   return h('article', { class: `tweet${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
     goneLine(t),
+    t.superseded ? contextLine('old', 'clock', null, '編集前の版') : null,
+    t.communityId !== null ? contextLine('community', 'people', null, 'コミュニティへの投稿') : null,
     // アーカイブの日時は RT した日時なので、元ツイートの日時に見えないようこの行に出す
     t.isRetweet ? contextLine('rt', 'retweet', null, `${me(ctx).name}さんがリツイート · `, dateLink(t, ctx)) : null,
     h('div', { class: 'tw-main' },

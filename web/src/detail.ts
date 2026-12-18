@@ -22,6 +22,8 @@ export const createDetail = (scope: Scope, id: string): View => {
       body.replaceChildren(
         d.parent ? card(d.parent, 'parent') : '',
         card(d.tweet, 'main'),
+        d.otherVersions.length > 0 ? h('h2', { class: 'section-title' }, `編集履歴 (ほかの版 ${d.otherVersions.length}件)`) : '',
+        ...d.otherVersions.map((v) => card(v, 'reply')),
         d.replies.length > 0 ? h('h2', { class: 'section-title' }, `返信 (${d.replies.length})`) : '',
         ...d.replies.map((r) => card(r, 'reply')));
     }).catch((e: unknown) => {

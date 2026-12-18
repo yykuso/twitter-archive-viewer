@@ -123,6 +123,11 @@ export type RawTweet = {
   readonly retweetCount: number;
   readonly inReplyToStatusId: string | null;
   readonly inReplyToScreenName: string | null;
+  /** 返信先のツイート ID が無くても、ユーザー ID だけ残っていることがある */
+  readonly inReplyToUserId: string | null;
+  /** 編集の全版の ID (古い順)。編集されていなければ自分だけ、情報が無ければ空 */
+  readonly editIds: readonly string[];
+  readonly communityId: string | null;
   readonly urls: readonly RawUrl[];
   readonly media: readonly RawMedia[];
   readonly deletedAt: string | null;
@@ -148,6 +153,21 @@ const parseMedia = (v: unknown, ctx: string): RawMedia => {
   };
 };
 
+/** edit_info は初版が initial、2 版目以降が edit.editControlInitial に同じ一覧を持つ */
+const parseEditIds = (t: JsonRecord, ctx: string): readonly string[] => {
+  const info = optRecord(t, 'edit_info', ctx);
+  if (info === null) return [];
+  const edit = optRecord(info, 'edit', `${ctx}.edit_info`);
+  const control = edit === null
+    ? optRecord(info, 'initial', `${ctx}.edit_info`)
+    : optRecord(edit, 'editControlInitial', `${ctx}.edit_info.edit`);
+  if (control === null) return [];
+  return optArray(control, 'editTweetIds', `${ctx}.edit_info`).map((id, i) => {
+    if (typeof id !== 'string') throw new Error(`${ctx}: editTweetIds[${i}] が文字列ではありません`);
+    return id;
+  });
+};
+
 export const parseTweetItem = (item: unknown, file: string, index: number): RawTweet => {
   const wrapper = reqRecord(item, `${file}[${index}]`);
   const t = reqRecord(wrapper['tweet'], `${file}[${index}].tweet`);
@@ -167,6 +187,9 @@ export const parseTweetItem = (item: unknown, file: string, index: number): RawT
     retweetCount: optInt(t, 'retweet_count', ctx) ?? 0,
     inReplyToStatusId: optString(t, 'in_reply_to_status_id_str', ctx),
     inReplyToScreenName: optString(t, 'in_reply_to_screen_name', ctx),
+    inReplyToUserId: optString(t, 'in_reply_to_user_id_str', ctx),
+    editIds: parseEditIds(t, ctx),
+    communityId: optString(t, 'community_id_str', ctx),
     urls: optArray(entities, 'urls', `${ctx}.entities`).map((u, i) => {
       const ur = reqRecord(u, `${ctx}.urls[${i}]`);
       return { url: reqString(ur, 'url', ctx), expanded: optString(ur, 'expanded_url', ctx) };
@@ -185,6 +208,31 @@ const loadArray = async (zip: string, file: string): Promise<readonly unknown[]>
 export const loadTweets = async (zip: string, files: readonly string[]): Promise<readonly RawTweet[]> => {
   const parts = await Promise.all(
     files.map(async (file) => (await loadArray(zip, file)).map((item, i) => parseTweetItem(item, file, i))),
+  );
+  return parts.flat();
+};
+
+// ---- 長文ツイートの全文 ----------------------------------------------------
+
+export type RawNote = { readonly createdAt: string; readonly text: string; readonly urls: readonly RawUrl[] };
+
+export const loadNotes = async (zip: string, files: readonly string[]): Promise<readonly RawNote[]> => {
+  const parts = await Promise.all(
+    files.map(async (file) =>
+      (await loadArray(zip, file)).map((item, i): RawNote => {
+        const ctx = `${file}[${i}]`;
+        const note = reqRecord(reqRecord(item, ctx)['noteTweet'], `${ctx}.noteTweet`);
+        const core = reqRecord(note['core'], `${ctx}.core`);
+        return {
+          createdAt: reqString(note, 'createdAt', ctx),
+          text: reqString(core, 'text', ctx),
+          urls: optArray(core, 'urls', ctx).map((u, k) => {
+            const ur = reqRecord(u, `${ctx}.urls[${k}]`);
+            return { url: reqString(ur, 'shortUrl', ctx), expanded: optString(ur, 'expandedUrl', ctx) };
+          }),
+        };
+      }),
+    ),
   );
   return parts.flat();
 };

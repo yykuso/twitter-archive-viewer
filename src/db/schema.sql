@@ -23,11 +23,17 @@ CREATE TABLE IF NOT EXISTS tweets (
   deleted_at             INTEGER,            -- deleted-tweets.js 由来のみ値あり
   first_seen_at  INTEGER NOT NULL, -- このデータを含んでいた最古のアーカイブ生成日時
   last_seen_at   INTEGER NOT NULL, -- このデータを含んでいた最新のアーカイブ生成日時
-  data_from      INTEGER NOT NULL  -- 内容列の値を取ったアーカイブの生成日時 (新しいものだけで上書き)
+  data_from      INTEGER NOT NULL, -- 内容列の値を取ったアーカイブの生成日時 (新しいものだけで上書き)
+  -- 以下 3 列は後から追加 (既存 DB には open.ts の addMissingColumns が足す)
+  edit_group     TEXT,                       -- 編集されたツイートの初版の ID (全版で共通)
+  community_id   TEXT,                       -- コミュニティへの投稿のみ値あり
+  is_superseded  INTEGER NOT NULL DEFAULT 0  -- 編集前の版 (一覧・検索・集計から除く)。取り込みごとに再計算
 );
 CREATE INDEX IF NOT EXISTS tweets_created ON tweets (created_at, id);
 -- 統計用カバリングインデックス (テーブル本体を読まずに 1 回の走査で集計する)
-CREATE INDEX IF NOT EXISTS tweets_stats ON tweets (created_at, is_reply, is_retweet, has_media, deleted_at);
+DROP INDEX IF EXISTS tweets_stats;
+CREATE INDEX IF NOT EXISTS tweets_stats2 ON tweets (created_at, is_superseded, is_reply, is_retweet, has_media, deleted_at);
+CREATE INDEX IF NOT EXISTS tweets_edit_group ON tweets (edit_group) WHERE edit_group IS NOT NULL;
 CREATE INDEX IF NOT EXISTS tweets_reply_to ON tweets (in_reply_to_status_id);
 
 CREATE TABLE IF NOT EXISTS media (

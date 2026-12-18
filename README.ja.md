@@ -16,6 +16,7 @@ Twitter/X の公式データアーカイブ(設定 → アーカイブをダウ�
 - ハイライト付きの全文検索
 - 絞り込み: 種別(オリジナル / リプライ / RT)、メディアのみ、期間、月ジャンプ、並び順、消失したツイート
 - ツイート詳細(リプライの文脈)、画像ライトボックス、動画再生(HTTP Range)
+- 編集されたツイートは最新版だけを表示し、時計マークから編集履歴を表示。長文ツイートは全文を表示。コミュニティへの投稿にも対応
 - いいね、DM(1 対 1・グループ)
 - 管理画面(`#/admin`): アーカイブフォルダに置いた ZIP を選んで進捗付きでインポート、インポート履歴、DB リセット
 - 履歴を保持するマージ方式のインポート([アーカイブの取り込みと更新](#アーカイブの取り込みと更新)を参照)
@@ -127,6 +128,7 @@ npm install                      # devDependencies のみ(typescript, @types/nod
 npm run build:web
 DB_DIR=./data/db MEDIA_ROOT=./data/media ARCHIVE_DIR=./data/archive npm start
 npm run typecheck
+npm test
 ```
 
 構成:

@@ -2,6 +2,7 @@
 export const MEDIA_DIRS = [
   'data/tweets_media',
   'data/deleted_tweets_media',
+  'data/community_tweet_media',
   'data/direct_messages_media',
   'data/direct_messages_group_media',
   'data/profile_media',

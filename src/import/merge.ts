@@ -130,11 +130,13 @@ const tweetSpec = (db: DatabaseSync): TableSpec<TweetWithMedia> => {
     contentCols: [
       'created_at', 'text', 'lang', 'source', 'in_reply_to_status_id', 'in_reply_to_screen_name',
       'is_retweet', 'is_reply', 'has_media', 'favorite_count', 'retweet_count', 'deleted_at',
+      'edit_group', 'community_id',
     ],
     keyOf: (r) => r.tweet.id,
     valuesOf: ({ tweet: t }) => [
       t.createdAt, t.text, t.lang, t.source, t.inReplyToStatusId, t.inReplyToScreenName,
       bool(t.isRetweet), bool(t.isReply), bool(t.hasMedia), t.favoriteCount, t.retweetCount, t.deletedAt,
+      t.editGroup, t.communityId,
     ],
     child: {
       differs: (r) => {
@@ -165,6 +167,22 @@ const dmMessageSpec: TableSpec<DmMessageRow> = {
   contentCols: ['conversation_id', 'sender_id', 'created_at', 'text', 'media', 'reactions'],
   keyOf: (r) => r.id,
   valuesOf: (r) => [r.conversationId, r.senderId, r.createdAt, r.text, JSON.stringify(r.media), JSON.stringify(r.reactions)],
+};
+
+// ---- 編集履歴 ----------------------------------------------------------------
+
+/**
+ * 編集された版の組ごとに、DB にある最新版以外へ is_superseded を立て直す。
+ * 初版が古いアーカイブにしか無い (編集情報が付いていない) 場合も、後の版が指す初版として組に入れる。
+ */
+const markSuperseded = (db: DatabaseSync): void => {
+  db.exec(`
+    UPDATE tweets SET edit_group = id
+      WHERE edit_group IS NULL AND id IN (SELECT edit_group FROM tweets WHERE edit_group IS NOT NULL);
+    UPDATE tweets SET is_superseded = EXISTS (
+        SELECT 1 FROM tweets n
+        WHERE n.edit_group = tweets.edit_group AND CAST(n.id AS INTEGER) > CAST(tweets.id AS INTEGER))
+      WHERE edit_group IS NOT NULL;`);
 };
 
 // ---- 会話・meta --------------------------------------------------------------
@@ -226,6 +244,7 @@ export const mergeImport = (db: DatabaseSync, input: MergeInput): MergeResult =>
     const maxGenerated = Math.max(previousMax ?? g, g);
 
     const tweets = mergeTable(db, tweetSpec(db), input.data.tweets, g);
+    markSuperseded(db);
     const likes = mergeTable(db, likeSpec, input.data.likes, g);
     const dmMessages = mergeTable(db, dmMessageSpec, input.data.dmMessages, g);
     mergeConversations(db, input.data.dmConversations, g, previousMax);

@@ -6,6 +6,25 @@ const schemaPath = new URL('./schema.sql', import.meta.url);
 
 export type OpenOptions = { readonly readOnly?: boolean };
 
+/** 後から追加した tweets の列 (schema.sql と揃える) */
+const ADDED_TWEET_COLUMNS = [
+  ['edit_group', 'TEXT'],
+  ['community_id', 'TEXT'],
+  ['is_superseded', 'INTEGER NOT NULL DEFAULT 0'],
+] as const;
+
+const tweetColumns = (db: DatabaseSync): ReadonlySet<unknown> =>
+  new Set(db.prepare("SELECT name FROM pragma_table_info('tweets')").all().map((c) => c['name']));
+
+/** 既存の tweets に足りない列を足す (テーブルが無ければ何もしない)。索引が新しい列を使うのでスキーマ適用より先に行う */
+const addMissingColumns = (db: DatabaseSync): void => {
+  const names = tweetColumns(db);
+  if (names.size === 0) return;
+  for (const [name, type] of ADDED_TWEET_COLUMNS) {
+    if (!names.has(name)) db.exec(`ALTER TABLE tweets ADD COLUMN ${name} ${type}`);
+  }
+};
+
 /** DB を開き、書き込みモードならスキーマを適用する */
 export const openDb = (path: string, options: OpenOptions = {}): DatabaseSync => {
   if (options.readOnly === true) {
@@ -15,6 +34,7 @@ export const openDb = (path: string, options: OpenOptions = {}): DatabaseSync =>
   }
   mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
+  addMissingColumns(db);
   db.exec(readFileSync(schemaPath, 'utf8'));
   return db;
 };
@@ -35,8 +55,7 @@ export const createEmptyDb = (path: string): void => {
 
 /** first_seen_at / data_from 列を持つ現行スキーマか (v1 の DB は false) */
 export const hasCurrentSchema = (db: DatabaseSync): boolean => {
-  const cols = db.prepare("SELECT name FROM pragma_table_info('tweets')").all();
-  const names = new Set(cols.map((c) => c['name']));
+  const names = tweetColumns(db);
   return names.has('data_from') && names.has('first_seen_at') && names.has('last_seen_at');
 };
 

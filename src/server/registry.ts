@@ -39,12 +39,12 @@ export type RegistryDeps = {
   readonly getTimeZone: () => string;
 };
 
-/** 現行スキーマか / 統計用インデックスがあるか */
-const probe = (path: string): { current: boolean; hasStatsIndex: boolean } => {
+/** 現行スキーマか / 後から追加した列・索引まで揃っているか (tweets_stats2 は最後に作るので目印にする) */
+const probe = (path: string): { current: boolean; upToDate: boolean } => {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const idx = db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'index' AND name = 'tweets_stats'").get();
-    return { current: hasCurrentSchema(db), hasStatsIndex: idx !== undefined };
+    const idx = db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'index' AND name = 'tweets_stats2'").get();
+    return { current: hasCurrentSchema(db), upToDate: idx !== undefined };
   } finally {
     db.close();
   }
@@ -52,7 +52,7 @@ const probe = (path: string): { current: boolean; hasStatsIndex: boolean } => {
 
 /**
  * 起動時の DB 準備: 取り込み途中の一時ファイルを消し、旧スキーマ (v1) の DB は `.v1` に退避し、
- * 現行スキーマで足りない索引 (統計用) を補う。
+ * 現行スキーマで足りない列・索引を補う。
  */
 export const prepareAccountDbs = (dbDir: string): void => {
   const dir = accountsDirOf(dbDir);
@@ -64,7 +64,7 @@ export const prepareAccountDbs = (dbDir: string): void => {
     const id = accountIdFromDbFileName(name);
     if (id === null) continue;
     const path = accountDbPath(dbDir, id);
-    const { current, hasStatsIndex } = probe(path);
+    const { current, upToDate } = probe(path);
     if (!current) {
       const backup = `${path}.v1`;
       if (existsSync(backup)) throw new Error(`旧スキーマの DB を退避できません (${backup} が既に存在します)`);
@@ -72,15 +72,15 @@ export const prepareAccountDbs = (dbDir: string): void => {
         if (existsSync(`${path}${suffix}`)) renameSync(`${path}${suffix}`, `${backup}${suffix}`);
       }
       console.warn(`[main] 旧スキーマの DB を ${backup} に退避しました。ZIP を取り込み直してください`);
-    } else if (!hasStatsIndex) {
-      // IF NOT EXISTS のスキーマを適用して索引を作る (既存データは変えない)
+    } else if (!upToDate) {
+      // 列の追加とスキーマの適用だけを行う (既存の値は変えない。編集情報などは再取り込みで埋まる)
       const db = openDb(path);
       try {
         db.exec('PRAGMA journal_mode = DELETE;');
       } finally {
         db.close();
       }
-      console.log(`[main] 統計用インデックスを追加しました: ${path}`);
+      console.log(`[main] DB に新しい列と索引を追加しました (編集履歴などの反映には ZIP の再取り込みが必要です): ${path}`);
     }
   }
 };
