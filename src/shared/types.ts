@@ -119,6 +119,8 @@ export type Meta = {
 /** GET /api/likes?q=&cursor=&limit= */
 export type Like = {
   readonly tweetId: string;
+  /** 投稿者の @名 (@ なし)。アーカイブのいいねには入っていないので、自分の返信・リツイートから分かるものだけ。不明なら null */
+  readonly author: string | null;
   readonly text: string;
   readonly url: string;
   /** ISO 8601。最新のアーカイブで見つからなくなった場合、消えていたアーカイブの生成日時 */

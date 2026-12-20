@@ -49,6 +49,19 @@ export const dayKey = (iso: string): string => {
 
 export const formatDay = (iso: string): string => dayKey(iso).replaceAll('-', '/');
 
+/** ツイート ID (Snowflake) に含まれる投稿日時 → ISO 8601。2010-11 より前の連番 ID には日時が無いので null */
+export const tweetIdTime = (id: string): string | null => {
+  if (!/^\d{1,20}$/.test(id)) return null;
+  const n = BigInt(id);
+  return n < 30_000_000_000n ? null : new Date(Number(n >> 22n) + 1_288_834_974_657).toISOString();
+};
+
+/** 本文の末尾に付いた t.co (画像・引用・リンク) を本文から分ける */
+export const splitTrailingLinks = (text: string): { readonly body: string; readonly links: readonly string[] } => {
+  const m = /(?:\s*https?:\/\/t\.co\/[A-Za-z0-9]+)+\s*$/.exec(text);
+  return m ? { body: text.slice(0, m.index).trimEnd(), links: m[0].trim().split(/\s+/) } : { body: text, links: [] };
+};
+
 export const formatCount = (n: number): string => n.toLocaleString('ja-JP');
 
 /** "YYYY-MM" → その月の [from, to] (YYYY-MM-DD) */

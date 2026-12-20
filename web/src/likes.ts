@@ -3,11 +3,33 @@ import { fetchLikes } from './api.ts';
 import { h, linkify, termsOf } from './dom.ts';
 import { createFeed, type Feed } from './feed.ts';
 import { likesHash } from './route.ts';
-import { removedBadge } from './tweet.ts';
+import { formatDateTime, splitTrailingLinks, tweetIdTime } from './format.ts';
+import { icon, removedLine } from './tweet.ts';
 import type { View } from './timeline.ts';
 import type { Scope } from './account.ts';
 
 export type LikesView = View & { readonly update: (q: string) => void };
+
+/** アーカイブのいいねには本文と ID しか無い。投稿者はサーバーが手元のデータから求めたもの (不明なら null)、日時は ID から求める */
+const renderLike = (l: Like, terms: readonly string[]): HTMLElement => {
+  const at = tweetIdTime(l.tweetId);
+  const { body, links } = splitTrailingLinks(l.text);
+  return h('article', { class: 'tweet like' },
+    l.removedAt !== null ? removedLine(l.removedAt) : null,
+    h('div', { class: 'tw-main' },
+      h('div', { class: 'tw-head' },
+        h('span', { class: 'like-mark', role: 'img', 'aria-label': 'いいね' }, icon('heart')),
+        l.author !== null
+          ? h('a', { class: 'tw-name', href: `https://x.com/${l.author}`, target: '_blank', rel: 'noopener noreferrer' }, `@${l.author}`)
+          : h('span', { class: 'like-unknown', title: 'アーカイブに投稿者の情報がありません' }, '投稿者不明'),
+        at ? h('time', { class: 'tw-when', datetime: at, title: 'ツイートの投稿日時' }, formatDateTime(at)) : h('span', { class: 'tw-when' }, '投稿日時不明'),
+        h('a', { class: 'tw-ext', href: l.url, target: '_blank', rel: 'noopener noreferrer', title: 'X で開く' }, 'X ↗')),
+      body ? h('p', { class: 'tw-text' }, linkify(body, terms)) : null,
+      links.length > 0
+        ? h('div', { class: 'like-links' }, links.map((u, i) =>
+          h('a', { class: 'like-link', href: u, target: '_blank', rel: 'noopener noreferrer', title: u }, icon('link'), `画像・リンク${links.length > 1 ? ` ${i + 1}` : ''}`)))
+        : null));
+};
 
 export const createLikes = (scope: Scope, initialQ: string): LikesView => {
   let q = initialQ;
@@ -31,11 +53,7 @@ export const createLikes = (scope: Scope, initialQ: string): LikesView => {
       mode: 'scroll',
       emptyText: '該当なし',
       load: (cursor) => fetchLikes(scope.account, query || undefined, cursor),
-      render: (l) => h('article', { class: 'tweet like' },
-        h('p', { class: 'tw-text' }, linkify(l.text, terms)),
-        h('div', { class: 'tw-head' },
-          removedBadge(l.removedAt),
-          h('a', { class: 'tw-ext', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, '元のツイートを開く ↗'))),
+      render: (l) => renderLike(l, terms),
     });
     host.replaceChildren(feed.el);
   };

@@ -280,6 +280,40 @@ export const buildLikesQuery = (
   };
 };
 
+/** リツイート本文といいね本文の比較用。URL の表記 (t.co / 展開済み) と空白の差を消す */
+const normalizeForMatch = (s: string): string => s.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, '');
+
+const MATCH_KEY_LENGTH = 15;
+
+type RetweetBody = { readonly author: string; readonly body: string; readonly truncated: boolean };
+export type RetweetIndex = ReadonlyMap<string, readonly RetweetBody[]>;
+
+/** 「RT @名: 本文」を本文の先頭で引ける形にする。短い本文は偶然の一致が多いので入れない */
+export const buildRetweetIndex = (texts: Iterable<string>): RetweetIndex => {
+  const index = new Map<string, RetweetBody[]>();
+  for (const text of texts) {
+    const m = /^RT @(\w+):\s*([\s\S]*)$/.exec(text);
+    if (m === null) continue;
+    const norm = normalizeForMatch(m[2] ?? '');
+    const truncated = norm.endsWith('…');
+    const body = truncated ? norm.slice(0, -1) : norm;
+    if (body.length < MATCH_KEY_LENGTH) continue;
+    const key = body.slice(0, MATCH_KEY_LENGTH);
+    const list = index.get(key) ?? [];
+    list.push({ author: m[1] ?? '', body, truncated });
+    index.set(key, list);
+  }
+  return index;
+};
+
+/** 本文が同じリツイートの投稿者。複数人に当てはまるときは決められないので null */
+export const authorFromRetweets = (index: RetweetIndex, text: string): string | null => {
+  const norm = normalizeForMatch(text);
+  const hits = (index.get(norm.slice(0, MATCH_KEY_LENGTH)) ?? []).filter((r) => (r.truncated ? norm.startsWith(r.body) : norm === r.body));
+  const authors = new Set(hits.map((r) => r.author));
+  return authors.size === 1 ? (hits[0]?.author ?? null) : null;
+};
+
 // ---------- queries (db edge) ----------
 
 export type Queries = ReturnType<typeof createQueries>;
@@ -356,6 +390,39 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
     const m = r === undefined ? null : numOrNull(r, 'm');
     maxGenerated.set(db, m);
     return m;
+  };
+
+  /** リツイート本文の索引。全件を読むのでハンドルごとにキャッシュ */
+  const retweetIndexes = new WeakMap<DatabaseSync, RetweetIndex>();
+  const retweetIndex = (): RetweetIndex => {
+    const db = holder.get();
+    const hit = retweetIndexes.get(db);
+    if (hit !== undefined) return hit;
+    const index = buildRetweetIndex(all({ sql: 'SELECT text FROM tweets WHERE is_retweet = 1', params: [] }).map((r) => str(r, 'text')));
+    retweetIndexes.set(db, index);
+    return index;
+  };
+
+  /** いいねしたツイートの投稿者を手元のデータから求める (自分のツイート → 自分の返信の宛先 → リツイートの本文) */
+  const likeAuthors = (rows: readonly Row[]): ReadonlyMap<string, string> => {
+    const authors = new Map<string, string>();
+    if (rows.length === 0) return authors;
+    const ids = rows.map((r) => str(r, 'tweet_id'));
+    const marks = ids.map(() => '?').join(',');
+    for (const r of rows) {
+      const author = authorFromRetweets(retweetIndex(), str(r, 'full_text'));
+      if (author !== null) authors.set(str(r, 'tweet_id'), author);
+    }
+    for (const r of all({
+      sql: `SELECT in_reply_to_status_id AS id, in_reply_to_screen_name AS author FROM tweets
+            WHERE in_reply_to_status_id IN (${marks}) AND in_reply_to_screen_name IS NOT NULL`,
+      params: ids,
+    })) authors.set(str(r, 'id'), str(r, 'author'));
+    const username = metaValue('username');
+    if (username !== '') {
+      for (const r of all({ sql: `SELECT id FROM tweets WHERE is_retweet = 0 AND id IN (${marks})`, params: ids })) authors.set(str(r, 'id'), username);
+    }
+    return authors;
   };
 
   const loadMedia = (tweetIds: readonly string[]): Map<string, Media[]> => {
@@ -599,6 +666,7 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
 
     likes: (terms: readonly string[], cursor: number | null, limit: number): Page<Like> => {
       const rows = all(buildLikesQuery(terms, cursor, limit));
+      const authors = likeAuthors(rows);
       return toPage(
         rows,
         limit,
@@ -606,6 +674,7 @@ export const createQueries = (holder: DbHolder, accountId: string, getTimeZone: 
           const tweetId = str(r, 'tweet_id');
           return {
             tweetId,
+            author: authors.get(tweetId) ?? null,
             text: str(r, 'full_text'),
             url: strOrNull(r, 'expanded_url') ?? `https://x.com/i/status/${tweetId}`,
             removedAt: toIsoOrNull(numOrNull(r, 'removed_at')),

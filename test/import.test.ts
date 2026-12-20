@@ -11,6 +11,7 @@ import { parseTweetItem } from '../src/import/parse.ts';
 import type { RawTweet } from '../src/import/parse.ts';
 import { buildMediaIndex, decodeHtmlEntities, transformAllTweets } from '../src/import/transform.ts';
 import { createQueries } from '../src/server/queries.ts';
+import { splitTrailingLinks, tweetIdTime } from '../web/src/format.ts';
 import { parseTweetFilter } from '../src/server/params.ts';
 
 const AT = 'Sun Oct 20 08:10:51 +0000 2024';
@@ -92,6 +93,39 @@ test('全文の無いアーカイブを取り込んでも、別のアーカイ�
     assert.equal(queriesOf(db).tweetDetail('10')?.tweet.text, '冒頭から続く全文');
     assert.deepEqual(list(db, 'q=続く全文'), ['10']);
   }
+});
+
+test('いいねの投稿者を、自分のツイート・返信の宛先・リツイートの本文から求める', () => {
+  const db = openDb(':memory:');
+  const same = '二人が同じ文面で投稿した定型文のツイートです';
+  const tweets = [
+    raw('10', '自分の投稿'),
+    raw('11', '@friend どうも', { in_reply_to_status_id_str: '90', in_reply_to_screen_name: 'friend' }),
+    raw('12', 'RT @artist: 新しい絵を描きましたので見てくださいね https://t.co/a'),
+    raw('13', 'RT @writer: とても長い文章なので途中で切れてしまうツイートの例…'),
+    raw('14', `RT @one: ${same}`),
+    raw('15', `RT @two: ${same}`),
+  ];
+  const likes = [
+    ['10', '自分の投稿'],
+    ['90', '返信した相手の投稿'],
+    ['91', '新しい絵を描きましたので見てくださいね https://t.co/b'],
+    ['92', 'とても長い文章なので途中で切れてしまうツイートの例です。続きもあります'],
+    ['93', same],
+    ['94', '新しい絵を描きましたので見てくださいね、という別の人の投稿'],
+  ].map(([tweetId = '', fullText = ''], ord) => ({ tweetId, fullText, expandedUrl: null, ord }));
+  mergeImport(db, {
+    data: { tweets: transformAllTweets(tweets, [], [], index, new Map()), likes, dmConversations: [], dmMessages: [], meta: { account_id: '1', username: 'me' } },
+    generatedAt: 1, fileName: '1.zip', fileSize: 1, startedAt: 1, now: 1,
+  });
+  assert.deepEqual(queriesOf(db).likes([], null, 50).items.map((l) => l.author), ['me', 'friend', 'artist', 'writer', null, null]);
+});
+
+test('ツイート ID から投稿日時を求め、末尾の t.co を本文から分ける', () => {
+  assert.equal(tweetIdTime('1847913395741478990')?.slice(0, 19), '2024-10-20T08:11:00');
+  assert.equal(tweetIdTime('20'), null);
+  assert.deepEqual(splitTrailingLinks('a https://t.co/x b https://t.co/y https://t.co/z'), { body: 'a https://t.co/x b', links: ['https://t.co/y', 'https://t.co/z'] });
+  assert.deepEqual(splitTrailingLinks('a'), { body: 'a', links: [] });
 });
 
 test('列が足りない既存 DB を開くと、データを保ったまま列が追加される', () => {

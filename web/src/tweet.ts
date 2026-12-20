@@ -2,7 +2,7 @@ import type { Media, Tweet } from '../../src/shared/types.ts';
 import { h, linkify, sv } from './dom.ts';
 import { formatCount, formatDateTime, formatDay } from './format.ts';
 import { openLightbox } from './lightbox.ts';
-import { tweetHash } from './route.ts';
+import { nearHash, tweetHash } from './route.ts';
 import type { Scope } from './account.ts';
 
 export type TweetCtx = Scope & {
@@ -66,21 +66,25 @@ const ICONS = {
   trash: 'M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 13.5h10l1-13.5M10 10.5v6M14 10.5v6',
   clock: 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17M12 7.5V12l3 2',
   people: 'M9 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7M2.5 19.5c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5M16 5a3 3 0 0 1 0 6M18 14.3c2.2.7 3.5 2.4 3.5 5.2',
+  link: 'M10 14a4.2 4.2 0 0 0 6 0l3.2-3.2a4.2 4.2 0 0 0-6-6L11.8 6.2M14 10a4.2 4.2 0 0 0-6 0l-3.2 3.2a4.2 4.2 0 0 0 6 6l1.4-1.4',
   missing: 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17M6 6l12 12',
 } as const;
 
-const icon = (name: keyof typeof ICONS): SVGElement =>
+export const icon = (name: keyof typeof ICONS): SVGElement =>
   sv('svg', { class: 'ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS[name] }));
 
 /** 名前の上に出す小さな 1 行 (「〇〇さんがリツイート」と同じ見た目) */
 const contextLine = (kind: 'rt' | 'deleted' | 'removed' | 'community' | 'old', name: keyof typeof ICONS, title: string | null, ...children: (Node | string)[]): HTMLElement =>
   h('div', { class: `tw-ctx tw-ctx-${kind}`, title }, icon(name), h('span', null, children));
 
+export const removedLine = (removedAt: string): HTMLElement =>
+  contextLine('removed', 'missing', `${formatDay(removedAt)} のアーカイブ以降で見つからなくなりました`, `消失 · ${formatDay(removedAt)} のアーカイブから`);
+
 /** 削除・消失の表示。両方あるときは日時が正確な「削除」だけを出す */
 const goneLine = (t: Tweet): HTMLElement | null => {
   if (t.deletedAt !== null) return contextLine('deleted', 'trash', null, `削除済み · ${formatDateTime(t.deletedAt)}`);
   if (t.removedAt !== null) {
-    return contextLine('removed', 'missing', `${formatDay(t.removedAt)} のアーカイブ以降で見つからなくなりました`, `消失 · ${formatDay(t.removedAt)} のアーカイブから`);
+    return removedLine(t.removedAt);
   }
   return null;
 };
@@ -99,12 +103,11 @@ const authorOf = (handle: string, ctx: TweetCtx): Author =>
     ? me(ctx)
     : { name: `@${handle}`, handle: null, href: `https://x.com/${handle}` };
 
-/** 日時 (詳細へのリンク)。編集されたツイートには、編集履歴のある詳細画面へ飛ぶ時計マークを添える */
+/** 日時 (前後のツイートへのリンク)。編集されたツイートには、編集履歴のある詳細画面へ飛ぶ時計マークを添える */
 const dateLink = (t: Tweet, ctx: TweetCtx): HTMLElement => {
-  const href = tweetHash(t.id, ctx.account);
   return h('span', { class: 'tw-dates' },
-    h('a', { class: 'tw-date', href }, h('time', { datetime: t.createdAt }, formatDateTime(t.createdAt))),
-    t.edited ? h('a', { class: 'tw-edited', href, title: '編集済み (編集履歴を見る)', 'aria-label': '編集済み (編集履歴を見る)' }, icon('clock')) : null);
+    h('a', { class: 'tw-date', href: nearHash(t.id, ctx.account), title: '前後のツイートを見る' }, h('time', { datetime: t.createdAt }, formatDateTime(t.createdAt))),
+    t.edited ? h('a', { class: 'tw-edited', href: tweetHash(t.id, ctx.account), title: '編集済み (編集履歴を見る)', 'aria-label': '編集済み (編集履歴を見る)' }, icon('clock')) : null);
 };
 
 const byline = (a: Author, date: HTMLElement | null): HTMLElement =>
@@ -119,7 +122,7 @@ export const stripStatusUrl = (text: string, id: string): string =>
 
 /** 引用元 (アーカイブ内にある自分のツイート) */
 const renderQuoted = (q: Tweet, ctx: TweetCtx): HTMLElement =>
-  h('div', { class: 'tw-quoted' },
+  h('div', { class: 'tw-quoted', 'data-id': q.id },
     goneLine(q),
     h('div', { class: 'tw-head' }, byline(me(ctx), dateLink(q, ctx))),
     q.text ? h('p', { class: 'tw-text' }, linkify(q.text, ctx.terms)) : null,
@@ -128,13 +131,29 @@ const renderQuoted = (q: Tweet, ctx: TweetCtx): HTMLElement =>
 const stat = (name: 'heart' | 'retweet', label: string, n: number): HTMLElement =>
   h('span', { class: 'tw-stat', title: label, 'aria-label': `${label} ${formatCount(n)}` }, icon(name), n > 0 ? formatCount(n) : null);
 
+/** それ自体に動作がある要素 (リンク・ボタン・画像・動画)。ここを押したときは詳細へ飛ばさない */
+const INTERACTIVE = 'a, button, video, .media-grid';
+
+/** カードの余白や本文を押したら詳細へ。引用元の枠の中なら引用元の詳細へ */
+const openDetail = (card: HTMLElement, ctx: TweetCtx) => (e: Event): void => {
+  if (!(e instanceof MouseEvent) || !(e.target instanceof Element) || e.target.closest(INTERACTIVE)) return;
+  // 本文を選択するためのドラッグは除く
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.containsNode(card, true)) return;
+  const id = e.target.closest<HTMLElement>('[data-id]')?.dataset['id'];
+  if (id === undefined) return;
+  const hash = tweetHash(id, ctx.account);
+  if (e.ctrlKey || e.metaKey) window.open(hash, '_blank', 'noopener');
+  else location.hash = hash;
+};
+
 export const renderTweet = (t: Tweet, ctx: TweetCtx, opts: CardOptions = {}): HTMLElement => {
   const rt = t.isRetweet ? splitRetweet(t.text) : null;
   const author = rt ? authorOf(rt.author, ctx) : me(ctx);
   const fullText = rt ? rt.body : t.text;
   const text = t.quoted ? stripStatusUrl(fullText, t.quoted.id) : fullText;
 
-  return h('article', { class: `tweet${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
+  const card = h('article', { class: `tweet${opts.large ? ' tweet-large' : ''}${opts.role ? ` tweet-${opts.role}` : ''}`, 'data-id': t.id },
     goneLine(t),
     t.superseded ? contextLine('old', 'clock', null, '編集前の版') : null,
     t.communityId !== null ? contextLine('community', 'people', null, 'コミュニティへの投稿') : null,
@@ -157,4 +176,7 @@ export const renderTweet = (t: Tweet, ctx: TweetCtx, opts: CardOptions = {}): HT
       t.isRetweet && t.favoriteCount === 0 && t.retweetCount === 0
         ? null
         : h('div', { class: 'tw-stats' }, stat('retweet', 'リツイート', t.retweetCount), stat('heart', 'いいね', t.favoriteCount))));
+  // 詳細画面の本体はすでに詳細なので押しても動かさない (引用元の枠は飛べる)
+  card.addEventListener('click', openDetail(card, ctx));
+  return card;
 };
