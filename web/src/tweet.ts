@@ -17,7 +17,8 @@ const renderMediaItem = (m: Media, photoUrls: readonly string[]): HTMLElement =>
   const url = m.url;
   if (m.type === 'photo') {
     const photoIndex = photoUrls.indexOf(url);
-    const img = h('img', { src: url, alt: '', loading: 'lazy', decoding: 'async' });
+    // width/height は縦横比の予約用 (読み込み後に高さが変わって表示位置がずれるのを防ぐ)。表示サイズは CSS が決める
+    const img = h('img', { src: url, alt: '', width: m.width, height: m.height, loading: 'lazy', decoding: 'async' });
     const btn = h('button', { type: 'button', class: 'media-item media-photo', 'aria-label': '画像を拡大', onclick: () => openLightbox(photoUrls, photoIndex) }, img);
     return btn;
   }
@@ -51,7 +52,7 @@ export const removedBadge = (removedAt: string | null | undefined): HTMLElement 
     ? h('span', { class: 'badge badge-removed', title: 'このアーカイブ以降で見つからなくなりました' }, `消失 ${formatDay(removedAt)}`)
     : null;
 
-export type CardOptions = { readonly large?: boolean; readonly role?: 'parent' | 'reply' | 'main' };
+export type CardOptions = { readonly large?: boolean; readonly role?: 'parent' | 'reply' | 'main' | 'current' };
 
 /** "RT @user: 本文" を投稿者と本文に分ける。形式が違えば null */
 export const splitRetweet = (text: string): { readonly author: string; readonly body: string } | null => {

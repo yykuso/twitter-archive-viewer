@@ -51,6 +51,12 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 .subhead { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-weight: 700; }
 .section-title { font-size: 14px; color: var(--muted); margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 
+.detail-actions { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.view-near .subhead { position: sticky; top: calc(var(--hdr) + env(safe-area-inset-top)); z-index: 5; background: var(--bg); }
+.near { overflow-anchor: none; }
+.near-day { margin-left: auto; font-size: 13px; font-weight: 400; }
+.near-status { padding: 0 12px; }
+
 .tweet { padding: 12px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .tw-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .tw-date { color: var(--muted); }
@@ -83,6 +89,7 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 .tweet-large { padding-block: 16px; }
 .tweet-large .tw-text { font-size: 18px; line-height: 1.55; }
 .tweet-parent { background: var(--bg2); }
+.tweet-current { background: var(--bg2); box-shadow: inset 3px 0 var(--accent); }
 .tweet-reply { margin-left: 12px; border-left: 2px solid var(--border); }
 .tweet.like .tw-head { margin-top: 4px; }
 

@@ -2,6 +2,7 @@ import type { Tweet } from '../../src/shared/types.ts';
 import { fetchTweetDetail } from './api.ts';
 import { h } from './dom.ts';
 import { errorBox, spinner } from './feed.ts';
+import { nearHash } from './route.ts';
 import type { View } from './timeline.ts';
 import type { Scope } from './account.ts';
 import { renderTweet } from './tweet.ts';
@@ -22,6 +23,7 @@ export const createDetail = (scope: Scope, id: string): View => {
       body.replaceChildren(
         d.parent ? card(d.parent, 'parent') : '',
         card(d.tweet, 'main'),
+        h('div', { class: 'detail-actions' }, h('a', { class: 'btn', href: nearHash(d.tweet.id, scope.account) }, '前後のツイートを見る')),
         d.otherVersions.length > 0 ? h('h2', { class: 'section-title' }, `編集履歴 (ほかの版 ${d.otherVersions.length}件)`) : '',
         ...d.otherVersions.map((v) => card(v, 'reply')),
         d.replies.length > 0 ? h('h2', { class: 'section-title' }, `返信 (${d.replies.length})`) : '',

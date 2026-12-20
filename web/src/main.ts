@@ -7,9 +7,10 @@ import { createDmList, createDmThread } from './dm.ts';
 import { h } from './dom.ts';
 import { errorBox, noDataBox, spinner } from './feed.ts';
 import { setDisplayTimeZone } from './format.ts';
+import { createNear } from './near.ts';
 import { createLikes, type LikesView } from './likes.ts';
 import {
-  adminHash, dmListHash, likesHash, parseHash, statsHash, switchTargetHash, timelineHash, withAccountParam, type Route,
+  adminHash, dmListHash, likesHash, nearHash, parseHash, statsHash, switchTargetHash, timelineHash, withAccountParam, type Route,
 } from './route.ts';
 import { createStats } from './stats.ts';
 import { avatar, createSwitcher } from './switcher.ts';
@@ -18,17 +19,19 @@ import { createTimeline, type TimelineView, type View } from './timeline.ts';
 type Mounted =
   | { readonly kind: 'timeline'; readonly view: TimelineView; readonly key: string }
   | { readonly kind: 'likes'; readonly view: LikesView; readonly key: string }
+  | { readonly kind: 'near'; readonly view: View; readonly key: string }
   | { readonly kind: 'other'; readonly view: View };
 
 /** 画面から離れても DOM と状態を保持しておくビュー (戻ったときにスクロール位置を復元する) */
-type Parked =
-  | { readonly kind: 'timeline'; readonly view: TimelineView; readonly key: string; readonly scrollY: number }
-  | { readonly kind: 'likes'; readonly view: LikesView; readonly key: string; readonly scrollY: number };
+type Parked = { readonly mounted: Exclude<Mounted, { readonly kind: 'other' }>; readonly scrollY: number };
+
+/** 保持するビューの数。検索 → 詳細 → 前後 → その日の一覧 → … とたどっても検索の位置まで戻れるようにする */
+const MAX_PARKED = 5;
 
 type NavItem = { readonly label: string; readonly href: (account: string | undefined) => string; readonly kinds: readonly Route['kind'][] };
 
 const NAV: readonly NavItem[] = [
-  { label: 'ツイート', href: (a) => timelineHash({}, a), kinds: ['timeline', 'tweet'] },
+  { label: 'ツイート', href: (a) => timelineHash({}, a), kinds: ['timeline', 'tweet', 'near'] },
   { label: 'いいね', href: (a) => likesHash('', a), kinds: ['likes'] },
   { label: 'DM', href: dmListHash, kinds: ['dmList', 'dm'] },
   { label: '統計', href: statsHash, kinds: ['stats'] },
@@ -42,7 +45,9 @@ const titleOf = (meta: Meta): string =>
   meta.account ? meta.account.displayName || `@${meta.account.username}` : DEFAULT_TITLE;
 
 const routeKey = (route: Route, account: string | undefined): string | null =>
-  route.kind === 'timeline' ? timelineHash(route.query, account) : route.kind === 'likes' ? likesHash(route.q, account) : null;
+  route.kind === 'timeline' ? timelineHash(route.query, account)
+    : route.kind === 'likes' ? likesHash(route.q, account)
+      : route.kind === 'near' ? nearHash(route.id, account) : null;
 
 const start = async (): Promise<void> => {
   const root = document.getElementById('app');
@@ -69,15 +74,16 @@ const start = async (): Promise<void> => {
   let currentId: string | null = null;
   let empty = false;
   let mounted: Mounted | null = null;
-  let parked: Parked | null = null;
+  /** 古い順 */
+  let parked: readonly Parked[] = [];
   let notice: string | null = null;
   let seq = 0;
 
   const scope = (): Scope => ({ account, ...profile });
 
   const dropParked = (): void => {
-    parked?.view.destroy();
-    parked = null;
+    for (const p of parked) p.mounted.view.destroy();
+    parked = [];
   };
 
   const showNotice = (): void => {
@@ -167,6 +173,7 @@ const start = async (): Promise<void> => {
       case 'admin': return { kind: 'other', view: createAdmin({ account, onChanged: refreshMeta }) };
       case 'timeline': return { kind: 'timeline', view: createTimeline(sc, route.query), key: timelineHash(route.query, account) };
       case 'likes': return { kind: 'likes', view: createLikes(sc, route.q), key: likesHash(route.q, account) };
+      case 'near': return { kind: 'near', view: createNear(sc, route.id), key: nearHash(route.id, account) };
       case 'tweet': return { kind: 'other', view: createDetail(sc, route.id) };
       case 'dmList': return { kind: 'other', view: createDmList(sc) };
       case 'dm': return { kind: 'other', view: createDmThread(sc, route.id) };
@@ -198,11 +205,14 @@ const start = async (): Promise<void> => {
     }
     if (mounted?.kind === 'other' && route.kind === 'admin' && mounted.view.el.classList.contains('view-admin')) return;
 
-    // 離れるビュー: タイムライン/いいねは保持、それ以外は破棄
+    // 離れるビュー: タイムライン/いいね/前後は保持 (同じ URL の古いものは置き換え、多すぎる分は古い順に破棄)、それ以外は破棄
     const leavingScroll = window.scrollY;
-    if (mounted?.kind === 'timeline' || mounted?.kind === 'likes') {
-      dropParked();
-      parked = { ...mounted, scrollY: leavingScroll } as Parked;
+    if (mounted !== null && mounted.kind !== 'other') {
+      const leaving = mounted;
+      const next = [...parked.filter((p) => p.mounted.key !== leaving.key), { mounted: leaving, scrollY: leavingScroll }];
+      const kept = next.slice(-MAX_PARKED);
+      for (const p of [...parked, ...next]) if (!kept.includes(p)) p.mounted.view.destroy();
+      parked = kept;
     } else {
       mounted?.view.destroy();
     }
@@ -216,11 +226,11 @@ const start = async (): Promise<void> => {
       window.scrollTo(0, 0);
       return;
     }
-    if (parked && key !== null && parked.kind === route.kind && parked.key === key) {
-      const p = parked;
-      parked = null;
-      mounted = p.kind === 'timeline' ? { kind: 'timeline', view: p.view, key: p.key } : { kind: 'likes', view: p.view, key: p.key };
-      main.replaceChildren(p.view.el);
+    const p = key === null ? undefined : parked.find((x) => x.mounted.key === key);
+    if (p !== undefined) {
+      parked = parked.filter((x) => x !== p);
+      mounted = p.mounted;
+      main.replaceChildren(p.mounted.view.el);
       window.scrollTo(0, p.scrollY);
       return;
     }

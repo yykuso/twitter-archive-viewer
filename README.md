@@ -15,7 +15,7 @@ Your archive (especially DMs) is sensitive. All data stays on your own host, and
 - Timeline with infinite scroll
 - Full-text search with highlighting
 - Filters: type (original / reply / retweet), media only, date range, month jump, sort order, removed tweets
-- Tweet detail with reply context, image lightbox, video playback (HTTP Range)
+- Tweet detail with reply context, a view of the tweets posted just before and after it, image lightbox, video playback (HTTP Range)
 - Edited tweets show only the latest version, with a clock icon linking to the edit history; long posts are shown in full; community posts are included
 - Likes, and DMs (1:1 and group)
 - Admin screen (`#/admin`): pick a ZIP placed in the archive folder, import it with progress display, view import history, reset the DB

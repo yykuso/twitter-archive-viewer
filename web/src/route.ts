@@ -3,6 +3,8 @@ import type { RemovedFilter, TweetQuery, TweetType } from '../../src/shared/type
 export type Route =
   | { readonly kind: 'timeline'; readonly query: TweetQuery }
   | { readonly kind: 'tweet'; readonly id: string }
+  /** そのツイートの前後 */
+  | { readonly kind: 'near'; readonly id: string }
   | { readonly kind: 'likes'; readonly q: string }
   | { readonly kind: 'dmList' }
   | { readonly kind: 'dm'; readonly id: string }
@@ -27,7 +29,7 @@ export const parseHash = (hash: string): Parsed => {
   const parts = path.split('/').filter((p) => p !== '');
   const [a, b] = parts;
   const route = ((): Route => {
-    if (a === 't' && b) return { kind: 'tweet', id: decodeURIComponent(b) };
+    if (a === 't' && b) return { kind: parts[2] === 'near' ? 'near' : 'tweet', id: decodeURIComponent(b) };
     if (a === 'admin') return { kind: 'admin' };
     if (a === 'stats') return { kind: 'stats' };
     if (a === 'likes') return { kind: 'likes', q: sp.get('q') ?? '' };
@@ -69,6 +71,7 @@ export const timelineHash = (q: TweetQuery, account: string | undefined): string
 
 export const likesHash = (q: string, account: string | undefined): string => `#/likes${toSearch([['account', account], ['q', q]])}`;
 export const tweetHash = (id: string, account: string | undefined): string => `#/t/${encodeURIComponent(id)}${toSearch([['account', account]])}`;
+export const nearHash = (id: string, account: string | undefined): string => `#/t/${encodeURIComponent(id)}/near${toSearch([['account', account]])}`;
 export const dmListHash = (account: string | undefined): string => `#/dm${toSearch([['account', account]])}`;
 export const dmHash = (id: string, account: string | undefined): string => `#/dm/${encodeURIComponent(id)}${toSearch([['account', account]])}`;
 export const statsHash = (account: string | undefined): string => `#/stats${toSearch([['account', account]])}`;
@@ -93,6 +96,7 @@ export const switchTargetHash = (route: Route, account: string): string => {
     case 'stats': return statsHash(account);
     case 'admin': return adminHash(account);
     case 'timeline':
+    case 'near':
     case 'tweet': return timelineHash({}, account);
   }
 };
